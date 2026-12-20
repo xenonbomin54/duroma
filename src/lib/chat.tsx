@@ -1,6 +1,8 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { AGENT_URL, AgentError, AgentSource, askAgent, ConnectRequest } from '@/lib/agent';
+import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
+import { supabase } from '@/lib/supabase';
 import { useWorkspace } from '@/lib/workspace';
 
 // `failed` marks a reply that is an error notice, not something the agent said.
@@ -12,6 +14,8 @@ export type Message = {
   failed?: boolean;
   sources?: AgentSource[];
   connect?: ConnectRequest[];
+  // When it was sent (ms since epoch).
+  at: number;
 };
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -19,8 +23,15 @@ const minute = 60 * 1000;
 const hour = 60 * minute;
 const day = 24 * hour;
 
-let seq = 0;
-const nextId = () => `m${Date.now().toString(36)}${(seq++).toString(36)}`;
+// Random UUID v4: row ids are made on the device so a message can be shown before it is saved.
+function uuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+const nextId = uuid;
 
 type SeedKey = keyof Strings['seed'];
 const seedAges: Record<SeedKey, number> = {
@@ -33,9 +44,10 @@ const isSeed = (id: string): id is SeedKey => id in seedAges;
 
 // The opening exchange of a sample conversation, in the current language.
 function seedOpening(id: SeedKey, t: Strings): Message[] {
+  const at = Date.now() - seedAges[id];
   return [
-    { id: `${id}-a`, from: 'me', text: t.seed[id].me },
-    { id: `${id}-b`, from: 'agent', text: t.seed[id].agent },
+    { id: `${id}-a`, from: 'me', text: t.seed[id].me, at },
+    { id: `${id}-b`, from: 'agent', text: t.seed[id].agent, at },
   ];
 }
 
@@ -58,7 +70,38 @@ function cannedReply(text: string, t: Strings) {
   return t.replies.fallback;
 }
 
+type MessageRow = {
+  id: string;
+  role: 'user' | 'agent';
+  text: string;
+  sources: AgentSource[] | null;
+  connect: ConnectRequest[] | null;
+  failed: boolean;
+  created_at: string;
+};
+type ConversationRow = { id: string; title: string; updated_at: string; messages: MessageRow[] };
+
+const fromRow = (c: ConversationRow): Conversation => ({
+  id: c.id,
+  title: c.title,
+  updatedAt: Date.parse(c.updated_at),
+  messages: c.messages.map((m) => ({
+    id: m.id,
+    from: m.role === 'user' ? 'me' : 'agent',
+    text: m.text,
+    failed: m.failed || undefined,
+    sources: m.sources ?? undefined,
+    connect: m.connect ?? undefined,
+    at: Date.parse(m.created_at),
+  })),
+});
+
+// How many recent conversations to load. The dashboard counts what is loaded.
+const LOAD_LIMIT = 100;
+
 type Chat = {
+  // false while a signed-in user's history is loading.
+  loaded: boolean;
   conversations: Conversation[];
   current: Conversation | null;
   thinking: boolean;
@@ -72,7 +115,11 @@ const ChatContext = createContext<Chat | null>(null);
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
   const { services } = useWorkspace();
-  const [conversations, setConversations] = useState(() => seed(t));
+  const { demo, session } = useAuth();
+  const userId = session?.user.id ?? null;
+  // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
+  const [conversations, setConversations] = useState<Conversation[]>(() => (demo ? seed(t) : []));
+  const [loaded, setLoaded] = useState(demo);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -81,6 +128,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
+  // Load the signed-in user's history; clear it on sign-out.
+  useEffect(() => {
+    if (demo || !supabase) return;
+    setCurrentId(null);
+    setConversations([]);
+    if (!userId) {
+      setLoaded(true);
+      return;
+    }
+    setLoaded(false);
+    let cancelled = false;
+    supabase
+      .from('conversations')
+      .select('id, title, updated_at, messages(id, role, text, sources, connect, failed, created_at)')
+      .order('updated_at', { ascending: false })
+      .order('created_at', { referencedTable: 'messages', ascending: true })
+      .limit(LOAD_LIMIT)
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) console.warn('history not loaded', error.message);
+        setConversations(((data ?? []) as ConversationRow[]).map(fromRow));
+        setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo, userId]);
+
+  // Save to the account. Failures are logged; the conversation stays on screen either way.
+  const save = (what: string, op: PromiseLike<{ error: { message: string } | null }>) => {
+    Promise.resolve(op).then(({ error }) => {
+      if (error) console.warn(`${what} not saved`, error.message);
+    });
+  };
+  const persist = !demo && !!supabase && !!userId;
+  // A conversation's row must exist before its messages are saved (the security check looks it up),
+  // so saves for a new conversation wait on its insert.
+  const created = useRef(new Map<string, PromiseLike<unknown>>());
+
   // Sample conversations follow the language setting; anything the user typed stays as is.
   const firstRender = useRef(true);
   useEffect(() => {
@@ -88,6 +174,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       firstRender.current = false;
       return;
     }
+    if (!demo) return;
     setConversations((list) =>
       list.map((c) =>
         isSeed(c.id) ? { ...c, title: t.seed[c.id].title, messages: [...seedOpening(c.id, t), ...c.messages.slice(2)] } : c,
@@ -95,13 +182,35 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     );
   }, [t]);
 
-  const append = (id: string, message: Message) =>
+  const append = (id: string, message: Message) => {
     setConversations((list) => {
       const target = list.find((c) => c.id === id);
       if (!target) return list;
-      const updated = { ...target, updatedAt: Date.now(), messages: [...target.messages, message] };
+      const updated = { ...target, updatedAt: message.at, messages: [...target.messages, message] };
       return [updated, ...list.filter((c) => c.id !== id)];
     });
+    if (persist && supabase) {
+      const db = supabase;
+      const at = new Date(message.at).toISOString();
+      const after = created.current.get(id) ?? Promise.resolve();
+      Promise.resolve(after).then(() => {
+        save(
+          'message',
+          db.from('messages').insert({
+            id: message.id,
+            conversation_id: id,
+            role: message.from === 'me' ? 'user' : 'agent',
+            text: message.text,
+            sources: message.sources ?? null,
+            connect: message.connect ?? null,
+            failed: !!message.failed,
+            created_at: at,
+          }),
+        );
+        save('conversation', db.from('conversations').update({ updated_at: at }).eq('id', id));
+      });
+    }
+  };
 
   const send = (raw: string) => {
     const text = raw.trim();
@@ -113,14 +222,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
       setConversations((list) => [{ id: id!, title, updatedAt: Date.now(), messages: [] }, ...list]);
       setCurrentId(id);
+      if (persist && supabase) {
+        created.current.set(
+          id,
+          supabase
+            .from('conversations')
+            .insert({ id, title })
+            .then(({ error }) => {
+              if (error) console.warn('conversation not saved', error.message);
+            }),
+        );
+      }
     }
     const target = id;
-    append(target, { id: nextId(), from: 'me', text });
+    append(target, { id: nextId(), from: 'me', text, at: Date.now() });
     setThinking(true);
 
     if (!AGENT_URL) {
       timer.current = setTimeout(() => {
-        append(target, { id: nextId(), from: 'agent', text: cannedReply(text, t) });
+        append(target, { id: nextId(), from: 'agent', text: cannedReply(text, t), at: Date.now() });
         setThinking(false);
       }, 900);
       return;
@@ -141,11 +261,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           text: answer.text,
           sources: answer.sources.length > 0 ? answer.sources : undefined,
           connect: answer.connect.length > 0 ? answer.connect : undefined,
+          at: Date.now(),
         }),
       )
       .catch((e) => {
         const code = e instanceof AgentError ? e.code : 'failed';
-        append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true });
+        append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true, at: Date.now() });
       })
       .finally(() => setThinking(false));
   };
@@ -155,6 +276,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   return (
     <ChatContext.Provider
       value={{
+        loaded,
         conversations,
         current,
         thinking,

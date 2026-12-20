@@ -26,6 +26,25 @@ npm run android  # Android 에뮬레이터
 | `/onboarding/purpose` | 사용 목적 |
 | `/home` | 홈 (하단 탭: 채팅, Dashboard, History, Connections, Profile) |
 
+## 로그인 (Supabase)
+
+이메일과 비밀번호로 가입하고 로그인합니다. 세션은 기기에 저장되어 앱을 다시 열어도 유지되고, 닉네임·생년월일·사용 목적은 계정(`user_metadata`)에 저장됩니다. 프로필 사진은 아직 기기에만 남습니다.
+
+1. [supabase.com](https://supabase.com)에서 프로젝트를 만들고, Project Settings → API에서 Project URL과 publishable(anon) 키를 복사합니다. 둘 다 공개해도 되는 값입니다. **service_role / secret 키는 앱이나 Worker 설정에 넣지 마세요.**
+2. 앱의 `.env`에 넣습니다.
+   ```
+   EXPO_PUBLIC_SUPABASE_URL=https://<프로젝트>.supabase.co
+   EXPO_PUBLIC_SUPABASE_KEY=<publishable 키>
+   ```
+3. 같은 두 값을 `worker/wrangler.jsonc`의 `SUPABASE_URL`, `SUPABASE_KEY`에 넣고 다시 배포합니다. 그러면 Worker는 로그인한 사용자만 받고, 사용량 제한과 하루 검색 횟수를 IP 대신 계정별로 셉니다.
+
+4. Supabase 대시보드 → SQL Editor에서 [`supabase/migrations/20261220000000_conversations.sql`](supabase/migrations/20261220000000_conversations.sql)을 한 번 실행합니다. 대화와 메시지가 계정별로 저장되고, 각 사용자는 자기 기록만 읽고 쓸 수 있습니다(Row Level Security). 대시보드의 완료한 작업, 웹 검색, 최근 7일 그래프, 최근 활동은 이 기록에서 계산합니다.
+5. 인증 메일: Authentication → Emails에서 SMTP를 연결한 뒤(기본 메일 서버는 템플릿을 바꿀 수 없음), "Confirm sign up" 템플릿에 [`supabase/templates/confirm-signup.html`](supabase/templates/confirm-signup.html)을 넣습니다. 메일의 코드를 앱의 이메일 인증 화면에 입력하면 가입이 끝납니다.
+
+에이전트 실행 여부와 연동 선택은 계정의 `user_metadata.workspace`에 저장됩니다. 연동은 아직 실제 서비스 로그인(OAuth) 없이 선택만 저장합니다.
+
+Authentication → Sign In / Providers에서 "Confirm email"이 켜져 있으면 가입 후 이메일 인증 화면으로 가고, 코드(또는 메일의 링크)로 인증해야 로그인할 수 있습니다. 둘 다 비워 두면 데모 모드로, 계정 없이 예시 대화와 함께 동작합니다(`.claude/launch.json`의 `web-demo`). 소셜 로그인 버튼은 아직 연결되지 않았습니다.
+
 ## AI 에이전트 (NVIDIA NIM + Cloudflare Workers)
 
 채팅은 `worker/`의 Cloudflare Worker를 거쳐 NVIDIA NIM API를 호출합니다. NVIDIA API 키(`nvapi-…`, build.nvidia.com에서 발급)는 Worker의 secret으로만 두고 앱에는 넣지 않습니다.
@@ -40,7 +59,10 @@ npm run android  # Android 에뮬레이터
 - `web_search`: 최신 정보(뉴스, 날씨, 가격, 일정 등)가 필요할 때 Tavily로 검색합니다. 앱은 답변 아래에 출처 링크를 보여 줍니다. `TAVILY_API_KEY`가 없으면 이 도구는 빠집니다.
 - `request_connection`: 연결되지 않은 서비스(예: Slack)가 필요하면 연결을 요청합니다. 앱은 답변 아래에 연결 카드를 띄우고, 버튼을 누르면 연동 탭의 상태가 바뀝니다. 실제 서비스 인증(OAuth)은 아직 없습니다.
 
-한 번의 요청에서 도구는 최대 두 차례까지 쓰고, 그다음에는 반드시 답하게 합니다.
+검색 횟수는 두 단계로 제한합니다.
+
+- 질문당: 모델이 첫 검색 때 질문을 `quick`(간단, 검색 1회) 또는 `deep`(비교·여러 갈래 조사, 최대 3회)으로 표시하고, Worker가 그 한도를 넘는 검색을 막습니다. 도구를 쓴 뒤에는 반드시 답하게 합니다.
+- 하루: 계정(데모 모드에서는 IP)마다 하루(UTC) 10회. 횟수는 KV `SEARCH_USAGE`에 저장하고, 한도를 넘으면 검색 없이 답합니다. KV는 즉시 일관되지 않아 동시에 보낸 요청은 한도를 조금 넘을 수 있습니다.
 
 ### 로컬에서 실행
 
@@ -79,6 +101,9 @@ npm run deploy                   # https://duroma-agent.<계정>.workers.dev
 | `ALLOWED_ORIGINS` | `http://localhost:8081` | 호출을 허용할 웹 주소 (앱은 항상 허용) |
 | `CLIENT_LIMITER` | IP당 1분에 10회 | 한 사용자가 한도를 다 쓰지 못하게 |
 | `GLOBAL_LIMITER` | 전체 1분에 120회 | 전체 사용량(비용) 상한 |
+| `DAILY_SEARCH_LIMIT` | `10` | 계정(데모 모드에서는 IP)별 하루 웹 검색 횟수 (무료 플랜) |
+| `SUPABASE_URL`, `SUPABASE_KEY` | 비어 있음 | 설정하면 로그인한 사용자만 호출 가능, 한도는 계정별 |
+| `SEARCH_USAGE` | KV 네임스페이스 | 하루 검색 횟수 저장. 새 계정에 배포할 때는 `npx wrangler kv namespace create SEARCH_USAGE`로 만들고 id를 `wrangler.jsonc`에 넣습니다 |
 
 사용량 제한은 Cloudflare Rate Limiting으로, 데이터센터마다 따로 세는 근사치입니다. 한도를 넘으면 `429`와 `Retry-After: 60`을 돌려주고, 앱은 "요청이 너무 많아요" 안내를 띄웁니다. 정확한 상한이 필요하면 NVIDIA 계정 쪽 한도도 함께 설정하세요.
 

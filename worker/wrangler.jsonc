@@ -8,8 +8,17 @@
     // NVIDIA NIM model the agent uses (an id from https://integrate.api.nvidia.com/v1/models). Change it here, not in code.
     "NIM_MODEL": "qwen/qwen4-35b-a3b",
     // Web origins allowed to call the Worker, comma separated. Native apps send no Origin and are always allowed.
-    "ALLOWED_ORIGINS": "http://localhost:8081"
+    "ALLOWED_ORIGINS": "http://localhost:8081",
+    // Web searches one client (IP) may use per day (UTC). The free plan's limit.
+    "DAILY_SEARCH_LIMIT": "10",
+    // Supabase project the app signs in with (public URL and publishable key, same as the app's).
+    // When set, /chat requires a signed-in user and limits count per account instead of per IP.
+    // Leave empty to accept anonymous calls (demo mode).
+    "SUPABASE_URL": "https://kdxaupqtebexvmwhxhna.supabase.co",
+    "SUPABASE_KEY": "sb_publishable_GTXUPPmg5VOvMUK4q-nVfg_WOiqFfej"
   },
+  // Daily search counts per client: key search:<YYYY-MM-DD>:<ip>, expires after two days.
+  "kv_namespaces": [{ "binding": "SEARCH_USAGE", "id": "591e10c5c4474b9cbabde07bf96bb468" }],
   // Approximate limits, counted per Cloudflare location (period must be 10 or 60 seconds).
   // namespace_id must be unique within the Cloudflare account.
   "ratelimits": [

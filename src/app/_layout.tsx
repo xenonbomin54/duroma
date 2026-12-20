@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthProvider } from '@/lib/auth';
 import { ChatProvider } from '@/lib/chat';
 import { LocaleProvider } from '@/lib/i18n';
 import { ProfileProvider } from '@/lib/profile';
@@ -17,14 +18,16 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <LocaleProvider>
-        <ProfileProvider>
-          <WorkspaceProvider>
-            <ChatProvider>
-              <StatusBar style="dark" />
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
-            </ChatProvider>
-          </WorkspaceProvider>
-        </ProfileProvider>
+        <AuthProvider>
+          <ProfileProvider>
+            <WorkspaceProvider>
+              <ChatProvider>
+                <StatusBar style="dark" />
+                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+              </ChatProvider>
+            </WorkspaceProvider>
+          </ProfileProvider>
+        </AuthProvider>
       </LocaleProvider>
     </SafeAreaProvider>
   );

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
+import { useAuth } from '@/lib/auth';
 import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
@@ -14,6 +15,7 @@ const purposes: Purpose[] = ['personal', 'education', 'work', 'creative'];
 export function Profile() {
   const { t, lang, setLang } = useT();
   const { profile, update } = useProfile();
+  const { signOut } = useAuth();
   const [notifications, setNotifications] = useState(true);
   const [memory, setMemory] = useState(true);
 
@@ -110,7 +112,14 @@ export function Profile() {
         </Pressable>
       </Group>
 
-      <BlackButton label={t.profile.signOut} onPress={() => router.replace('/welcome')} style={styles.signOut} />
+      <BlackButton
+        label={t.profile.signOut}
+        onPress={async () => {
+          await signOut();
+          router.replace('/welcome');
+        }}
+        style={styles.signOut}
+      />
       <Text style={[ui.small, styles.version]}>duroma 1.0.0</Text>
     </TabScreen>
   );

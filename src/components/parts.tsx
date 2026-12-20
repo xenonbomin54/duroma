@@ -64,16 +64,20 @@ export function BlackButton({
   label,
   onPress,
   style,
+  disabled,
 }: {
   label: string;
   onPress: () => void;
   style?: ViewStyle;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled, busy: !!disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.blackButton, style, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.blackButton, style, (pressed || disabled) && styles.pressed]}
     >
       <Text style={styles.blackButtonText}>{label}</Text>
     </Pressable>
@@ -96,6 +100,19 @@ export function TextLink({
   );
 }
 
+// A one-line message under a form: gray for information, red for errors.
+export function Notice({ text, error, top }: { text: string; error?: boolean; top: number }) {
+  return (
+    <Text
+      accessibilityLiveRegion="polite"
+      accessibilityRole={error ? 'alert' : 'text'}
+      style={[styles.notice, { top }, error && styles.noticeError]}
+    >
+      {text}
+    </Text>
+  );
+}
+
 export function StepTitle({ children, top = 260 }: { children: string; top?: number }) {
   return <Text style={[styles.stepTitle, { top }]}>{children}</Text>;
 }
@@ -109,6 +126,18 @@ export function Caption({ children, top = 322 }: { children: string; top?: numbe
 }
 
 const styles = StyleSheet.create({
+  notice: {
+    position: 'absolute',
+    left: 57,
+    width: 288,
+    textAlign: 'center',
+    ...font(12, 'regular', 17),
+    color: colors.caption,
+  },
+  noticeError: {
+    ...font(12, 'medium', 17),
+    color: colors.error,
+  },
   logo: {
     position: 'absolute',
     left: 176,

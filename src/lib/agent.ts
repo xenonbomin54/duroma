@@ -1,10 +1,11 @@
+import { accessToken } from '@/lib/auth';
 import type { Lang } from '@/lib/i18n';
 
 // Client for the duroma agent Worker (worker/). The Worker holds the NVIDIA API key;
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
 export const AGENT_URL = process.env.EXPO_PUBLIC_AGENT_URL?.replace(/\/+$/, '') ?? '';
 
-export type AgentErrorCode = 'network' | 'timeout' | 'rate_limited' | 'blocked' | 'failed';
+export type AgentErrorCode = 'network' | 'timeout' | 'rate_limited' | 'blocked' | 'unauthorized' | 'failed';
 
 export class AgentError extends Error {
   constructor(public code: AgentErrorCode) {
@@ -15,8 +16,8 @@ export class AgentError extends Error {
 // The Worker accepts at most 30 messages; keep the most recent ones that fit.
 const MAX_MESSAGES = 30;
 const MAX_TOTAL = 20000;
-// Web searches add a few seconds, so allow more than a plain model call.
-const TIMEOUT_MS = 60_000;
+// Up to three web searches plus four model calls; allow more than a plain model call.
+const TIMEOUT_MS = 90_000;
 
 export type AgentTurn = { role: 'user' | 'agent'; text: string };
 export type AgentService = { id: string; name: string; connected: boolean };
@@ -38,6 +39,8 @@ function trim(history: AgentTurn[]) {
 }
 
 export async function askAgent(history: AgentTurn[], lang: Lang, services: AgentService[]): Promise<AgentReply> {
+  // Signed-in users send their Supabase access token; the Worker checks it and counts limits per account.
+  const token = await accessToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
@@ -45,7 +48,7 @@ export async function askAgent(history: AgentTurn[], lang: Lang, services: Agent
   try {
     res = await fetch(`${AGENT_URL}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ messages: trim(history), lang, services }),
       signal: controller.signal,
     });
@@ -65,5 +68,6 @@ export async function askAgent(history: AgentTurn[], lang: Lang, services: Agent
   }
   if (data.error === 'rate_limited') throw new AgentError('rate_limited');
   if (data.error === 'blocked') throw new AgentError('blocked');
+  if (res.status === 401) throw new AgentError('unauthorized');
   throw new AgentError('failed');
 }

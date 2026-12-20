@@ -31,10 +31,13 @@ const MAX_TEXT = 4000;
 const MAX_TOTAL = 20000;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 const RETRY_AFTER_SECONDS = '60';
-// Model calls per chat request: up to two rounds of tools, then a final answer.
-const MAX_ROUNDS = 3;
+// Model calls per chat request: up to three rounds of tools, then a final answer.
+const MAX_ROUNDS = 4;
+// Web searches per chat request. The model labels the question on its first search:
+// quick (a simple fact, today's weather) gets one search, deep (comparisons, multi-part research) up to three.
+const SEARCH_BUDGET = { quick: 1, deep: 3 } as const;
 const SEARCH_RESULTS = 5;
-const MAX_SOURCES = 5;
+const MAX_SOURCES = 6;
 
 function systemPrompt(req: ChatRequest, canSearch: boolean) {
   const connected = req.services.filter((s) => s.connected).map((s) => s.name);
@@ -44,7 +47,7 @@ function systemPrompt(req: ChatRequest, canSearch: boolean) {
     'You help with email, calendar, research, writing, planning and code review.',
     `Today is ${new Date().toISOString().slice(0, 10)}.`,
     canSearch
-      ? 'Call web_search when the answer depends on current or recent information (news, weather, prices, schedules, events, releases) or on facts you are unsure of. Do not search for greetings, opinions, writing help or stable general knowledge. Base the answer on the results; the app shows the source links, so do not paste URLs.'
+      ? 'Call web_search when the answer depends on current or recent information (news, weather, prices, schedules, events, releases) or on facts you are unsure of. Do not search for greetings, opinions, writing help or stable general knowledge. Set depth to quick for a simple question one search can answer (you get 1 search), or deep for comparisons, multi-part or research questions (up to 3 searches in total). Base the answer on the results; the app shows the source links, so do not paste URLs.'
       : 'You cannot browse the web; say so when a question needs current information.',
     `Connected services: ${connected.length > 0 ? connected.join(', ') : 'none'}.`,
     'You cannot read or act in any service yet, even connected ones: never invent their contents and never promise to send, post or change anything. Offer a draft the user can use instead.',
@@ -70,6 +73,11 @@ function tools(req: ChatRequest, canSearch: boolean) {
           type: 'object',
           properties: {
             query: { type: 'string', description: 'A focused search query, in the language most likely to find good results.' },
+            depth: {
+              type: 'string',
+              enum: ['quick', 'deep'],
+              description: 'quick: a simple question one search answers. deep: comparisons, multi-part or research questions. Decided on the first search.',
+            },
             topic: { type: 'string', enum: ['general', 'news'], description: 'Use news for recent events.' },
             time_range: {
               type: 'string',
@@ -77,7 +85,7 @@ function tools(req: ChatRequest, canSearch: boolean) {
               description: 'Only return pages from this recent period. Use it for "today", "this week" and similar.',
             },
           },
-          required: ['query'],
+          required: ['query', 'depth'],
         },
       },
     });
@@ -145,19 +153,41 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Expose-Headers': 'Retry-After',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
 }
 
-// Two limits: one per client so a single caller can't drain the budget, and one shared by everyone
-// so the total model spend stays bounded. The client key is the IP (the app has no accounts yet),
-// so people behind the same IP share a limit.
-async function checkLimits(request: Request, env: Cloudflare.Env): Promise<boolean> {
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const client = await env.CLIENT_LIMITER.limit({ key: `chat:${ip}` });
+// Who is calling: the Supabase user when accounts are on, otherwise the IP.
+// Returns null when accounts are on and the token is missing or invalid.
+async function identify(request: Request, env: Cloudflare.Env): Promise<string | null> {
+  // Typed as the literal in wrangler.jsonc; it is set per deployment.
+  const base = (env.SUPABASE_URL as string).replace(/\/+$/, '');
+  if (!base) return `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!/^Bearer \S+$/.test(auth)) return null;
+  // Ask Supabase Auth: works with both the new signing keys and legacy JWT secrets,
+  // and rejects tokens of users who signed out or were deleted.
+  try {
+    const res = await fetch(`${base}/auth/v1/user`, {
+      headers: { apikey: env.SUPABASE_KEY as string, Authorization: auth },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return null;
+    const user = (await res.json()) as { id?: string };
+    return user.id ? `user:${user.id}` : null;
+  } catch (e) {
+    console.error('supabase auth check failed', e);
+    return null;
+  }
+}
+
+// Two limits: one per caller so a single user can't drain the budget, and one shared by everyone
+// so the total model spend stays bounded.
+async function checkLimits(caller: string, env: Cloudflare.Env): Promise<boolean> {
+  const client = await env.CLIENT_LIMITER.limit({ key: `chat:${caller}` });
   if (!client.success) return false;
   const global = await env.GLOBAL_LIMITER.limit({ key: 'chat:all' });
   return global.success;
@@ -291,13 +321,35 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
-async function runAgent(req: ChatRequest, env: Cloudflare.Env): Promise<Reply> {
-  const canSearch = !!env.TAVILY_API_KEY;
+// Daily search allowance per caller (account, or IP in demo mode). KV is eventually consistent,
+// so parallel requests from one client can go slightly over; that is acceptable for a free quota.
+type SearchQuota = { key: string; used: number; limit: number };
+
+async function readQuota(caller: string, env: Cloudflare.Env): Promise<SearchQuota> {
+  const key = `search:${new Date().toISOString().slice(0, 10)}:${caller}`;
+  const used = Number((await env.SEARCH_USAGE.get(key)) ?? 0) || 0;
+  const limit = Number(env.DAILY_SEARCH_LIMIT) || 0;
+  return { key, used, limit };
+}
+
+async function addSearches(quota: SearchQuota, count: number, env: Cloudflare.Env) {
+  if (count > 0) await env.SEARCH_USAGE.put(quota.key, String(quota.used + count), { expirationTtl: 2 * 24 * 60 * 60 });
+}
+
+async function runAgent(req: ChatRequest, env: Cloudflare.Env, quota: SearchQuota): Promise<Reply & { searches: number }> {
+  const dailyLeft = Math.max(0, quota.limit - quota.used);
+  const canSearch = !!env.TAVILY_API_KEY && dailyLeft > 0;
+  const quotaSpent = !!env.TAVILY_API_KEY && dailyLeft === 0;
   const toolList = tools(req, canSearch);
-  const messages: NimMessage[] = [{ role: 'system', content: systemPrompt(req, canSearch) }, ...toNimMessages(req.messages)];
+  const system = systemPrompt(req, canSearch) + (quotaSpent ? ` Web search is off for now: the user has used today’s ${quota.limit} free searches, which reset at midnight UTC. If a question needs current information, tell them exactly that in one short sentence (not that you can never browse), then answer from what you know.` : '');
+  const messages: NimMessage[] = [{ role: 'system', content: system }, ...toNimMessages(req.messages)];
   const sources: Source[] = [];
   const connect: ConnectRequest[] = [];
   const missingIds = new Set(req.services.filter((s) => !s.connected).map((s) => s.id));
+  // Set by the first search call; until then the deep budget is the ceiling.
+  let budget: number | null = null;
+  let searches = 0;
+  const searchLeft = () => Math.min((budget ?? SEARCH_BUDGET.deep) - searches, dailyLeft - searches);
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
     // Last round: no tools, and an explicit nudge, so the model has to answer with what it has.
@@ -305,7 +357,9 @@ async function runAgent(req: ChatRequest, env: Cloudflare.Env): Promise<Reply> {
     if (last && messages[messages.length - 1].role === 'tool') {
       messages.push({ role: 'user', content: 'Answer my question now using the results above. Do not search again.' });
     }
-    const choice = await callNim(messages, last ? [] : toolList, env);
+    // Once the search budget is spent, stop offering the tool.
+    const offered = searchLeft() > 0 ? toolList : toolList.filter((t) => (t as { function: { name: string } }).function.name !== 'web_search');
+    const choice = await callNim(messages, last ? [] : offered, env);
     const calls = last ? [] : (choice?.message?.tool_calls ?? []);
 
     if (calls.length === 0) {
@@ -314,15 +368,19 @@ async function runAgent(req: ChatRequest, env: Cloudflare.Env): Promise<Reply> {
         console.error('nim empty reply', choice?.finish_reason);
         throw new UpstreamError('empty_reply', 502);
       }
-      return { text, sources: sources.slice(0, MAX_SOURCES), connect };
+      return { text, sources: sources.slice(0, MAX_SOURCES), connect, searches };
     }
 
     messages.push({ role: 'assistant', content: choice?.message?.content ?? null, tool_calls: calls });
-    for (const call of calls) {
+
+    // Searches in one round run in parallel; calls past the budget are refused.
+    const results = calls.map(async (call): Promise<string> => {
       const args = parseArgs(call.function.arguments);
-      let result: string;
 
       if (call.function.name === 'web_search' && canSearch && typeof args.query === 'string' && args.query.trim()) {
+        if (budget === null) budget = args.depth === 'deep' ? SEARCH_BUDGET.deep : SEARCH_BUDGET.quick;
+        if (searchLeft() <= 0) return 'Search limit reached for this question. Answer with the results you already have.';
+        searches++;
         const found = await webSearch(
           args.query,
           String(args.topic ?? 'general'),
@@ -330,23 +388,24 @@ async function runAgent(req: ChatRequest, env: Cloudflare.Env): Promise<Reply> {
           env,
         );
         for (const s of found.sources) if (!sources.some((x) => x.url === s.url)) sources.push(s);
-        result = found.text;
+        return searchLeft() > 0 ? found.text : `${found.text}\n\nThat was your last search for this question; answer now.`;
       } else if (call.function.name === 'request_connection' && typeof args.service === 'string' && missingIds.has(args.service)) {
         if (!connect.some((c) => c.service === args.service)) {
           connect.push({ service: args.service, reason: String(args.reason ?? '').slice(0, 200) });
         }
-        result = 'The app now shows the user a button to connect this service. Do not name the button or repeat the request; continue your answer.';
-      } else {
-        result = 'This tool is not available. Continue without it.';
+        return 'The app now shows the user a button to connect this service. Do not name the button or repeat the request; continue your answer.';
       }
-      messages.push({ role: 'tool', tool_call_id: call.id, content: result });
-    }
+      return 'This tool is not available. Continue without it.';
+    });
+    const contents = await Promise.all(results);
+    calls.forEach((call, i) => messages.push({ role: 'tool', tool_call_id: call.id, content: contents[i] }));
+    console.log('round', round, 'searches', searches, 'budget', budget);
   }
   throw new UpstreamError('empty_reply', 502);
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const cors = corsHeaders(request, env);
     const { pathname } = new URL(request.url);
 
@@ -366,12 +425,18 @@ export default {
     const req = parse(await request.json().catch(() => null));
     if (!req) return json({ error: 'bad_request' }, 400, cors);
 
-    if (!(await checkLimits(request, env))) {
+    const caller = await identify(request, env);
+    if (!caller) return json({ error: 'unauthorized' }, 401, cors);
+
+    if (!(await checkLimits(caller, env))) {
       return json({ error: 'rate_limited' }, 429, { ...cors, 'Retry-After': RETRY_AFTER_SECONDS });
     }
 
     try {
-      return json(await runAgent(req, env), 200, cors);
+      const quota = await readQuota(caller, env);
+      const { searches, ...reply } = await runAgent(req, env, quota);
+      ctx.waitUntil(addSearches(quota, searches, env));
+      return json(reply, 200, cors);
     } catch (e) {
       if (e instanceof UpstreamError) return json({ error: e.code }, e.status, cors);
       console.error('agent failed', e);

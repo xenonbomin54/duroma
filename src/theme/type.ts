@@ -28,4 +28,6 @@ export const colors = {
   placeholder: '#A7A7A7',
   fieldHint: '#7D7D7D',
   caption: '#6F6F6F',
+  // Form errors. Red on white, 4.9:1 contrast.
+  error: '#D92D20',
 };

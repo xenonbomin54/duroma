@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +8,7 @@ import { Connections } from '@/components/Connections';
 import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
 import { Profile } from '@/components/Profile';
+import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
@@ -47,6 +49,7 @@ export default function Home() {
   const [tab, setTab] = useState<TabKey>('home');
   const [message, setMessage] = useState('');
   const { send, thinking } = useChat();
+  const { ready, session, demo } = useAuth();
 
   const submit = () => {
     if (!message.trim() || thinking) return;
@@ -54,6 +57,9 @@ export default function Home() {
     setMessage('');
   };
 
+
+  // With accounts on, home needs a signed-in user (e.g. after signing out or a session expiring).
+  if (!demo && ready && !session) return <Redirect href="/welcome" />;
   return (
     <View style={styles.screen}>
       <View style={styles.column}>

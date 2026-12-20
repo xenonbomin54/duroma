@@ -1,4 +1,5 @@
-import { createContext, ReactNode, useContext, useState } from 'react';
+import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/lib/auth';
 
 export type Purpose = 'personal' | 'education' | 'work' | 'creative';
 
@@ -23,9 +24,59 @@ const ProfileContext = createContext<{
   update: (patch: Partial<Profile>) => void;
 } | null>(null);
 
+const purposes: Purpose[] = ['personal', 'education', 'work', 'creative'];
+
+// The part of the profile kept in the Supabase account (user_metadata). The photo stays on the device.
+function synced(p: Profile) {
+  return { nickname: p.nickname, birthday: p.birthday, purpose: p.purpose };
+}
+
+function fromMetadata(meta: Record<string, unknown>): Partial<Profile> {
+  const out: Partial<Profile> = {};
+  if (typeof meta.nickname === 'string' && meta.nickname) out.nickname = meta.nickname;
+  if (purposes.includes(meta.purpose as Purpose)) out.purpose = meta.purpose as Purpose;
+  const b = meta.birthday as Profile['birthday'] | undefined;
+  if (b && typeof b === 'object' && typeof b.year === 'string') out.birthday = { month: b.month ?? '', day: b.day ?? '', year: b.year };
+  return out;
+}
+
 export function ProfileProvider({ children }: { children: ReactNode }) {
+  const { session, saveProfile } = useAuth();
   const [profile, setProfile] = useState(initial);
   const update = (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch }));
+  const userId = session?.user.id;
+  // What the account already holds, so loading it doesn't trigger a save.
+  const saved = useRef('');
+
+  // Load the account's profile when someone signs in; reset when they sign out.
+  useEffect(() => {
+    if (!session) {
+      saved.current = '';
+      setProfile(initial);
+      return;
+    }
+    const stored = fromMetadata(session.user.user_metadata ?? {});
+    setProfile((p) => {
+      const next = { ...p, email: session.user.email ?? p.email, ...stored };
+      // An account with no profile yet (new sign-up) gets the one filled in on this device.
+      saved.current = stored.nickname ? JSON.stringify(synced(next)) : '';
+      return next;
+    });
+    // Only on a change of user, not on every token refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
+
+  // Save edits to the account, debounced so typing a nickname doesn't send a request per key.
+  useEffect(() => {
+    if (!userId) return;
+    const data = JSON.stringify(synced(profile));
+    if (data === saved.current) return;
+    const timer = setTimeout(() => {
+      saved.current = data;
+      saveProfile(synced(profile));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [profile, userId, saveProfile]);
 
   return <ProfileContext.Provider value={{ profile, update }}>{children}</ProfileContext.Provider>;
 }

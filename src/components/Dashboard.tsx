@@ -1,34 +1,63 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { divider, Group, Pill, Section, TabScreen, ui } from '@/components/kit';
+import { timeAgo, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
-// Sample data until the agent backend exists.
-const tasksDone = 128;
-const hoursSaved = 14.5;
-// Monday to Sunday
-const week = [12, 18, 9, 22, 16, 6, 11];
-const TODAY = 6;
 const CHART_HEIGHT = 110;
+const DAYS = 7;
+const RECENT = 5;
 
-// Times for the entries in t.dashboard.activity, newest first.
-const activityTimes = ['10:42', '10:15', '09:30', '09:00'];
+const startOfDay = (ts: number) => {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+const clock = (ts: number) => {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 export function Dashboard() {
   const { t } = useT();
   const { profile } = useProfile();
   const { agents, toggleAgent } = useWorkspace();
-  const [selected, setSelected] = useState(TODAY);
+  const { conversations, loaded } = useChat();
+  const [selected, setSelected] = useState(DAYS - 1);
 
-  const max = Math.max(...week);
-  const total = week.reduce((sum, n) => sum + n, 0);
+  // Everything below comes from the account's conversations: a "task" is an answer from the agent
+  // (error notices don't count), a search is an answer that came with web sources.
+  const { tasksDone, searches, week, recent } = useMemo(() => {
+    const answers = conversations.flatMap((c) =>
+      c.messages.filter((m) => m.from === 'agent' && !m.failed).map((m) => ({ ...m, title: c.title })),
+    );
+    const today = startOfDay(Date.now());
+    const days = Array.from({ length: DAYS }, (_, i) => {
+      const start = today - (DAYS - 1 - i) * 24 * 60 * 60 * 1000;
+      // Index into t.dashboard.days, which starts on Monday.
+      return { start, weekday: (new Date(start).getDay() + 6) % 7, count: 0 };
+    });
+    for (const a of answers) {
+      const day = days.find((d) => d.start === startOfDay(a.at));
+      if (day) day.count++;
+    }
+    return {
+      tasksDone: answers.length,
+      searches: answers.filter((a) => (a.sources?.length ?? 0) > 0).length,
+      week: days,
+      recent: [...answers].sort((a, b) => b.at - a.at).slice(0, RECENT),
+    };
+  }, [conversations]);
+
+  const max = Math.max(1, ...week.map((d) => d.count));
+  const total = week.reduce((sum, d) => sum + d.count, 0);
   const activeCount = agents.filter((a) => a.running).length;
   const stats = [
-    { label: t.dashboard.tasksDone, value: String(tasksDone) },
-    { label: t.dashboard.hoursSaved, value: String(hoursSaved) },
+    { label: t.dashboard.tasksDone, value: loaded ? String(tasksDone) : '–' },
+    { label: t.dashboard.searches, value: loaded ? String(searches) : '–' },
     { label: t.dashboard.activeAgents, value: String(activeCount) },
   ];
 
@@ -49,8 +78,8 @@ export function Dashboard() {
           <Text style={ui.small}>{t.dashboard.tasks(total)}</Text>
         </View>
         <View style={styles.chart}>
-          {week.map((tasks, i) => {
-            const day = t.dashboard.days[i];
+          {week.map(({ count: tasks, weekday }, i) => {
+            const day = t.dashboard.days[weekday];
             const active = i === selected;
             return (
               <Pressable
@@ -66,7 +95,8 @@ export function Dashboard() {
                 <View
                   style={[
                     styles.bar,
-                    { height: (tasks / max) * CHART_HEIGHT },
+                    // An empty day keeps a thin baseline so the axis still reads.
+                    { height: Math.max(2, (tasks / max) * CHART_HEIGHT) },
                     active ? styles.barActive : styles.barIdle,
                   ]}
                 />
@@ -99,14 +129,27 @@ export function Dashboard() {
       </View>
 
       <Section>{t.dashboard.recent}</Section>
-      <Group>
-        {t.dashboard.activity.map((text, i) => (
-          <View key={activityTimes[i]} style={styles.activityRow}>
-            <Text style={styles.time}>{activityTimes[i]}</Text>
-            <Text style={[ui.body, styles.activityText]}>{text}</Text>
-          </View>
-        ))}
-      </Group>
+      {!loaded ? (
+        <Text style={ui.small}>{t.dashboard.loading}</Text>
+      ) : recent.length === 0 ? (
+        <Text style={ui.small}>{t.dashboard.noActivity}</Text>
+      ) : (
+        <Group>
+          {recent.map((a) => (
+            <View key={a.id} style={styles.activityRow}>
+              <Text style={styles.time}>{startOfDay(a.at) === startOfDay(Date.now()) ? clock(a.at) : timeAgo(a.at, t)}</Text>
+              <View style={styles.activityText}>
+                <Text style={ui.body} numberOfLines={1}>
+                  {a.title}
+                </Text>
+                <Text style={ui.small}>
+                  {a.sources?.length ? t.dashboard.searched(a.sources.length) : t.dashboard.answered}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </Group>
+      )}
     </TabScreen>
   );
 }
@@ -217,9 +260,10 @@ const styles = StyleSheet.create({
   time: {
     ...font(12, 'regular', 17),
     color: colors.caption,
-    width: 38,
+    width: 52,
   },
   activityText: {
     flex: 1,
+    gap: 3,
   },
 });

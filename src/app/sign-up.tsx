@@ -3,10 +3,11 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Field } from '@/components/Field';
-import { BackButton, BlackButton, Logo, ScreenTitle } from '@/components/parts';
+import { BackButton, BlackButton, Logo, Notice, ScreenTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
+import { AuthFailure, useAuth } from '@/lib/auth';
 import { colors, font } from '@/theme/type';
 
 function Checkbox({ checked, onToggle, children }: { checked: boolean; onToggle: () => void; children: React.ReactNode }) {
@@ -28,15 +29,34 @@ function Checkbox({ checked, onToggle, children }: { checked: boolean; onToggle:
 export default function SignUp() {
   const { t } = useT();
   const { update } = useProfile();
+  const { signUp } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [terms, setTerms] = useState(true);
   const [marketing, setMarketing] = useState(false);
 
-  const submit = () => {
-    update({ email });
-    router.push('/onboarding/birthday');
+  const submit = async () => {
+    setNotice(null);
+    if (password !== confirm) return setNotice({ text: t.auth.errors.password_mismatch, error: true });
+    if (!terms) return setNotice({ text: t.auth.errors.terms_required, error: true });
+    setBusy(true);
+    try {
+      const { needsConfirmation } = await signUp(email, password, marketing);
+      update({ email: email.trim() });
+      if (needsConfirmation) {
+        // "Confirm email" is on in Supabase: verify the address before onboarding.
+        router.push({ pathname: '/verify-email', params: { email: email.trim() } });
+        return;
+      }
+      router.push('/onboarding/birthday');
+    } catch (e) {
+      setNotice({ text: t.auth.errors[e instanceof AuthFailure ? e.code : 'failed'], error: true });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -88,8 +108,9 @@ export default function SignUp() {
             {t.auth.marketing}
           </Checkbox>
         </View>
-        <BlackButton label={t.auth.signUp} onPress={submit} style={styles.submit} />
+        <BlackButton label={busy ? t.auth.working : t.auth.signUp} onPress={submit} disabled={busy} style={styles.submit} />
       </View>
+      {notice && <Notice text={notice.text} error={notice.error} top={786} />}
     </Stage>
   );
 }

@@ -2,14 +2,55 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Field } from '@/components/Field';
-import { BackButton, BlackButton, Logo, ScreenTitle, TextLink } from '@/components/parts';
+import { BackButton, BlackButton, Logo, Notice, ScreenTitle, TextLink } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { AuthFailure, useAuth } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
+import { supabase } from '@/lib/supabase';
 
 export default function SignIn() {
   const { t } = useT();
+  const { signIn, resetPassword } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+
+  const fail = (e: unknown) =>
+    setNotice({ text: t.auth.errors[e instanceof AuthFailure ? e.code : 'failed'], error: true });
+
+  const submit = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await signIn(email, password);
+      // An account that never finished onboarding (e.g. confirmed its email first) goes there next.
+      const { data } = (await supabase?.auth.getUser()) ?? { data: { user: null } };
+      router.replace(data.user && !data.user.user_metadata?.nickname ? '/onboarding/birthday' : '/home');
+    } catch (e) {
+      if (e instanceof AuthFailure && e.code === 'email_not_confirmed') {
+        router.push({ pathname: '/verify-email', params: { email: email.trim(), reason: 'sign-in' } });
+      } else {
+        fail(e);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const forgot = async () => {
+    if (!email.trim()) {
+      setNotice({ text: t.auth.enterEmailForReset, error: false });
+      return;
+    }
+    setNotice(null);
+    try {
+      await resetPassword(email);
+      setNotice({ text: t.auth.resetSent, error: false });
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   return (
     <Stage>
@@ -38,11 +79,12 @@ export default function SignIn() {
             inset={14.5}
           />
         </View>
-        <BlackButton label={t.auth.signIn} onPress={() => router.replace('/home')} />
+        <BlackButton label={busy ? t.auth.working : t.auth.signIn} onPress={submit} disabled={busy} />
       </View>
       <View style={styles.forgot}>
-        <TextLink label={t.auth.forgot} />
+        <TextLink label={t.auth.forgot} onPress={forgot} />
       </View>
+      {notice && <Notice text={notice.text} error={notice.error} top={748} />}
     </Stage>
   );
 }
