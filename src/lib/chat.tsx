@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { AGENT_URL, AgentError, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
+import { AGENT_URL, AgentError, AgentProgress, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
@@ -109,6 +109,8 @@ type Chat = {
   conversations: Conversation[];
   current: Conversation | null;
   thinking: boolean;
+  // The answer being written in the open conversation: text so far, or the tool in use.
+  live: AgentProgress | null;
   send: (text: string) => void;
   open: (id: string) => void;
   startNew: () => void;
@@ -120,7 +122,7 @@ const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
-  const { services, agents, setUsage } = useWorkspace();
+  const { services, agents, setUsage, refreshUsage } = useWorkspace();
   const { demo, session } = useAuth();
   const userId = session?.user.id ?? null;
   // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
@@ -128,6 +130,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(demo);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [progress, setProgress] = useState<(AgentProgress & { conversation: string }) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
@@ -262,7 +265,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const serviceList = services.map((s) => ({ id: s.id, name: s.name, connected: s.connected }));
 
     const on = (id: string) => agents.find((a) => a.id === id)?.running ?? true;
-    askAgent(history, lang, serviceList, { research: on('research'), mail: on('mail'), schedule: on('schedule') })
+    setProgress(null);
+    askAgent(history, lang, serviceList, { research: on('research'), mail: on('mail'), schedule: on('schedule') }, (p) =>
+      setProgress({ ...p, conversation: target }),
+    )
       .then((answer) => {
         if (answer.usage) setUsage(answer.usage);
         append(target, {
@@ -277,9 +283,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
       .catch((e) => {
         const code = e instanceof AgentError ? e.code : 'failed';
+        if (code === 'daily_limit') refreshUsage();
         append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true, at: Date.now() });
       })
-      .finally(() => setThinking(false));
+      .finally(() => {
+        setThinking(false);
+        setProgress(null);
+      });
   };
 
   const current = conversations.find((c) => c.id === currentId) ?? null;
@@ -319,6 +329,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         conversations,
         current,
         thinking,
+        live: thinking && progress && progress.conversation === currentId ? progress : null,
         send,
         open: setCurrentId,
         startNew: () => setCurrentId(null),

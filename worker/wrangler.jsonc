@@ -11,6 +11,8 @@
     "ALLOWED_ORIGINS": "http://localhost:8081",
     // Web searches one client (IP) may use per day (UTC). The free plan's limit.
     "DAILY_SEARCH_LIMIT": "10",
+    // Answered chat messages one account may get per day (UTC). The free plan's limit.
+    "DAILY_MESSAGE_LIMIT": "50",
     // Supabase project the app signs in with (public URL and publishable key, same as the app's).
     // When set, /chat requires a signed-in user and limits count per account instead of per IP.
     // Leave empty to accept anonymous calls (demo mode).
@@ -32,6 +34,7 @@
     { "name": "GLOBAL_LIMITER", "namespace_id": "4202", "simple": { "limit": 120, "period": 60 } }
   ]
   // Secrets (npx wrangler secret put <NAME>): NVIDIA_API_KEY, TAVILY_API_KEY (web search),
-  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and TOKEN_KEY (Gmail / Calendar).
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and TOKEN_KEY (Gmail / Calendar),
+  // UNLIMITED_EMAILS (optional: comma-separated account emails without daily search or message limits; kept out of git).
   // NVIDIA_API_KEY is a secret: `npx wrangler secret put NVIDIA_API_KEY` (production) or .dev.vars (local).
 }

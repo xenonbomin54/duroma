@@ -120,7 +120,7 @@ export function Dashboard() {
           let detail = t.agents[a.id].task;
           if (available && !a.running) detail = a.id === 'research' ? t.dashboard.researchPaused : t.dashboard.paused;
           else if (available && a.id !== 'research' && !google?.connected) detail = t.dashboard.needsGoogle;
-          else if (a.id === 'research' && usage) detail = t.dashboard.searchesToday(usage.used, usage.limit);
+          else if (a.id === 'research' && usage) detail = t.dashboard.searchesToday(usage.searches.used, usage.searches.limit);
           return (
             <View key={a.id} style={[ui.box, styles.agent, !available && styles.agentSoon]}>
               <View style={[styles.dot, on ? styles.dotOn : styles.dotOff]} />

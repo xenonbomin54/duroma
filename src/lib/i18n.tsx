@@ -20,8 +20,9 @@ const en = {
     resets: (time: string) => `Resets daily at ${time}`,
     searches: 'Web searches today',
     searchesFull: 'Used up for today. Answers come without web search until the reset.',
-    messages: 'Messages',
-    messagesLimit: '10 per minute',
+    messages: 'Messages today',
+    messagesFull: 'Used up for today. You can chat again after the reset.',
+    unlimited: (used: number) => `${used} · Unlimited`,
     agents: 'Agents',
     agentsLimit: 'Research, Email, Schedule',
   },
@@ -121,6 +122,23 @@ const en = {
     send: 'Send',
     working: 'Working on it…',
     workingLabel: 'Agent is working',
+    // What the agent is doing while an answer is being made.
+    tool: (tool: string, query?: string) =>
+      tool === 'web_search'
+        ? query
+          ? `Searching “${query}”…`
+          : 'Searching the web…'
+        : tool === 'gmail_send' || tool === 'calendar_create' || tool === 'drive_create_doc'
+          ? 'Preparing a card…'
+          : tool.startsWith('gmail_')
+            ? 'Checking Gmail…'
+            : tool.startsWith('calendar_')
+              ? 'Checking your calendar…'
+              : tool.startsWith('drive_')
+                ? 'Looking in Drive…'
+                : tool.startsWith('contacts_')
+                  ? 'Looking up contacts…'
+                  : 'Working on it…',
     sources: 'Sources',
     connectTitle: (service: string) => `Connect ${service}`,
     connectAction: 'Connect',
@@ -149,6 +167,7 @@ const en = {
       network: 'I can’t reach the agent server. Check your connection and try again.',
       timeout: 'The agent took too long to answer. Please try again.',
       rate_limited: 'Too many requests right now. Wait a moment and try again.',
+      daily_limit: 'You’ve used today’s free messages. They reset at midnight UTC; see Profile for your usage.',
       blocked: 'I can’t help with that request.',
       unauthorized: 'Your session has ended. Sign in again to keep chatting.',
       failed: 'Something went wrong on the agent server. Please try again.',
@@ -201,7 +220,8 @@ const en = {
     answered: 'Answered',
     soon: 'Coming soon',
     needsGoogle: 'Connect Google in Connections to start',
-    searchesToday: (used: number, limit: number) => `${used} of ${limit} web searches used today`,
+    searchesToday: (used: number, limit: number | null) =>
+      limit === null ? `${used} web searches today · unlimited` : `${used} of ${limit} web searches used today`,
     researchPaused: 'Paused: answers without web search',
   },
   agents: {
@@ -296,8 +316,9 @@ const ko: Strings = {
     resets: (time: string) => `매일 ${time}에 초기화`,
     searches: '오늘 웹 검색',
     searchesFull: '오늘 검색을 다 썼어요. 초기화 전까지는 검색 없이 답해요.',
-    messages: '메시지',
-    messagesLimit: '1분에 10개',
+    messages: '오늘 메시지',
+    messagesFull: '오늘 메시지를 다 썼어요. 초기화 후에 다시 대화할 수 있어요.',
+    unlimited: (used: number) => `${used}회 · 무제한`,
     agents: '에이전트',
     agentsLimit: '리서치, 이메일, 일정',
   },
@@ -395,6 +416,22 @@ const ko: Strings = {
     send: '보내기',
     working: '작업 중…',
     workingLabel: '에이전트가 작업 중입니다',
+    tool: (tool: string, query?: string) =>
+      tool === 'web_search'
+        ? query
+          ? `“${query}” 검색 중…`
+          : '웹 검색 중…'
+        : tool === 'gmail_send' || tool === 'calendar_create' || tool === 'drive_create_doc'
+          ? '확인 카드 만드는 중…'
+          : tool.startsWith('gmail_')
+            ? '메일 확인 중…'
+            : tool.startsWith('calendar_')
+              ? '캘린더 확인 중…'
+              : tool.startsWith('drive_')
+                ? '드라이브 찾는 중…'
+                : tool.startsWith('contacts_')
+                  ? '주소록 찾는 중…'
+                  : '작업 중…',
     sources: '출처',
     connectTitle: (service: string) => `${service} 연결이 필요해요`,
     connectAction: '연결하기',
@@ -423,6 +460,7 @@ const ko: Strings = {
       network: '에이전트 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
       timeout: '응답이 너무 오래 걸려요. 다시 시도해 주세요.',
       rate_limited: '지금 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.',
+      daily_limit: '오늘 무료 메시지를 다 썼어요. 프로필에서 사용량과 초기화 시간을 볼 수 있어요.',
       blocked: '그 요청은 도와드릴 수 없어요.',
       unauthorized: '로그인이 만료됐어요. 다시 로그인해 주세요.',
       failed: '에이전트 서버에 문제가 생겼어요. 다시 시도해 주세요.',
@@ -475,7 +513,8 @@ const ko: Strings = {
     answered: '답변 완료',
     soon: '준비 중',
     needsGoogle: '연동 탭에서 Google을 연결하면 시작해요',
-    searchesToday: (used: number, limit: number) => `오늘 웹 검색 ${used}/${limit}회 사용`,
+    searchesToday: (used: number, limit: number | null) =>
+      limit === null ? `오늘 웹 검색 ${used}회 · 무제한` : `오늘 웹 검색 ${used}/${limit}회 사용`,
     researchPaused: '일시정지: 검색 없이 답해요',
   },
   agents: {

@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { disconnectGoogle, fetchConnections, fetchUsage, GoogleStatus, SearchUsage } from '@/lib/agent';
+import { disconnectGoogle, fetchConnections, fetchUsage, GoogleStatus, Usage } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { connectGoogle, GoogleResult } from '@/lib/google';
 import type { Strings } from '@/lib/i18n';
@@ -56,8 +56,8 @@ type Workspace = {
   agents: Agent[];
   services: Service[];
   // Today's web searches; null until known.
-  usage: SearchUsage | null;
-  setUsage: (u: SearchUsage) => void;
+  usage: Usage | null;
+  setUsage: (u: Usage) => void;
   refreshUsage: () => void;
   // Google account linked to the agent (null until known or without accounts).
   google: GoogleStatus | null;
@@ -79,7 +79,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState(() => build({}, demo));
   const userId = session?.user.id;
   const saved = useRef('');
-  const [usage, setUsage] = useState<SearchUsage | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const refreshUsage = useCallback(() => {
     fetchUsage().then((u) => u && setUsage(u));
   }, []);

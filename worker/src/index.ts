@@ -17,6 +17,8 @@ declare global {
       NVIDIA_API_KEY: string;
       // Optional. Without it the model gets no web_search tool.
       TAVILY_API_KEY?: string;
+      // Optional, comma separated: confirmed account emails with no daily search or message limit.
+      UNLIMITED_EMAILS?: string;
     }
   }
 }
@@ -104,7 +106,7 @@ function systemPrompt(req: ChatRequest, canSearch: boolean, g: GoogleAccess) {
     missing.length > 0
       ? `Not connected: ${missing.join(', ')}. When a request needs one of these, call request_connection for it (once per service) and briefly tell the user why.`
       : '',
-    'Keep answers short and plain: a few sentences or a short list. No markdown headings or tables.',
+    'Keep answers short: a few sentences or a short list. The app renders Markdown: use **bold** for key words, - lists, numbered lists, `code` and ``` code blocks where they help, and ### headings only for longer answers. No tables.',
     req.lang === 'ko' ? 'Answer in Korean unless the user writes in another language.' : 'Answer in the language the user writes in.',
   ]
     .filter(Boolean)
@@ -313,9 +315,15 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
 // Who is calling: the Supabase user when accounts are on, otherwise the IP.
 // Returns null when accounts are on and the token is missing or invalid.
 async function identify(request: Request, env: Cloudflare.Env): Promise<string | null> {
+  return (await whoIs(request, env))?.caller ?? null;
+}
+
+// `unlimited`: a confirmed address listed in the UNLIMITED_EMAILS secret; it has no daily search or message limit.
+type Caller = { caller: string; unlimited: boolean };
+async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | null> {
   // Typed as the literal in wrangler.jsonc; it is set per deployment.
   const base = (env.SUPABASE_URL as string).replace(/\/+$/, '');
-  if (!base) return `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
+  if (!base) return { caller: `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`, unlimited: false };
   const auth = request.headers.get('Authorization') ?? '';
   if (!/^Bearer \S+$/.test(auth)) return null;
   // Ask Supabase Auth: works with both the new signing keys and legacy JWT secrets,
@@ -326,8 +334,11 @@ async function identify(request: Request, env: Cloudflare.Env): Promise<string |
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
-    const user = (await res.json()) as { id?: string };
-    return user.id ? `user:${user.id}` : null;
+    const user = (await res.json()) as { id?: string; email?: string; email_confirmed_at?: string | null };
+    if (!user.id) return null;
+    const list = (env.UNLIMITED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const unlimited = !!user.email && !!user.email_confirmed_at && list.includes(user.email.toLowerCase());
+    return { caller: `user:${user.id}`, unlimited };
   } catch (e) {
     console.error('supabase auth check failed', e);
     return null;
@@ -423,6 +434,121 @@ async function callNim(messages: NimMessage[], toolList: unknown[], env: Cloudfl
   return data.choices?.[0];
 }
 
+type NimChoice = NonNullable<NimResponse['choices']>[number];
+type StreamDelta = {
+  choices?: {
+    delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+    finish_reason?: string | null;
+  }[];
+};
+// Wait at most this long between two chunks of a streamed reply, once it has started.
+const STREAM_IDLE_MS = 20_000;
+
+// Same as callNim, but reads the reply as it is written and passes the text so far to `onText`.
+// Tool calls arrive in pieces and are put back together; the result has the same shape as callNim's.
+async function streamNim(messages: NimMessage[], toolList: unknown[], env: Cloudflare.Env, onText: (raw: string) => void): Promise<NimChoice> {
+  const body: Record<string, unknown> = { model: env.NIM_MODEL, messages, max_tokens: 1024, temperature: 0.4, stream: true };
+  if (toolList.length > 0) {
+    body.tools = toolList;
+    body.tool_choice = 'auto';
+  }
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+
+  try {
+    let res: Response;
+    try {
+      res = await fetch(NIM_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${env.NVIDIA_API_KEY}` },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (e) {
+      console.error('nim request failed', e);
+      throw new UpstreamError('upstream_unreachable', 504);
+    }
+    if (!res.ok || !res.body) {
+      const data = (await res.json().catch(() => ({}))) as NimResponse;
+      console.error('nim error', res.status, data.title, data.detail);
+      throw res.status === 429 ? new UpstreamError('rate_limited', 429) : new UpstreamError('upstream_error', 502);
+    }
+
+    let content = '';
+    let finish: string | null = null;
+    const calls: ToolCall[] = [];
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), STREAM_IDLE_MS);
+        buffer += value;
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        let changed = false;
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          let chunk: StreamDelta;
+          try {
+            chunk = JSON.parse(payload) as StreamDelta;
+          } catch {
+            continue;
+          }
+          const choice = chunk.choices?.[0];
+          if (!choice) continue;
+          if (choice.finish_reason) finish = choice.finish_reason;
+          if (choice.delta?.content) {
+            content += choice.delta.content;
+            changed = true;
+          }
+          for (const part of choice.delta?.tool_calls ?? []) {
+            const i = part.index ?? calls.length;
+            const call = (calls[i] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+            if (part.id) call.id = part.id;
+            if (part.function?.name) call.function.name += part.function.name;
+            if (part.function?.arguments) call.function.arguments += part.function.arguments;
+          }
+        }
+        if (changed) onText(content);
+      }
+    } catch (e) {
+      console.error('nim stream failed', e);
+      throw new UpstreamError('upstream_unreachable', 504);
+    }
+    const toolCalls = calls.filter((c) => c && c.function.name).map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+    return { message: { content: content || null, tool_calls: toolCalls.length > 0 ? toolCalls : undefined }, finish_reason: finish };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// What part of a reply that is still being written can be shown: no thinking, no tool markup,
+// and nothing that might turn out to be the start of either.
+const HIDDEN_TAGS = ['<think>', '<function=', '<tool_call>'];
+function visibleSoFar(raw: string) {
+  let text = stripToolMarkup(stripThinking(raw));
+  for (const tag of HIDDEN_TAGS) {
+    const at = text.indexOf(tag);
+    if (at >= 0) text = text.slice(0, at);
+  }
+  // A trailing "<thi" could still become "<think>".
+  const lt = text.lastIndexOf('<');
+  if (lt >= 0 && HIDDEN_TAGS.some((tag) => tag.startsWith(text.slice(lt)))) text = text.slice(0, lt);
+  return text.trimStart();
+}
+
+// What the app is told while an answer is being made.
+type StreamEvent =
+  | { type: 'text'; text: string }
+  | { type: 'status'; tool: string; query?: string }
+  | { type: 'done'; reply: Reply & { usage: Record<'searches' | 'messages', { used: number; limit: number | null }> } }
+  | { type: 'error'; error: string };
+
 type TavilyResult = { title?: string; url?: string; content?: string; published_date?: string | null };
 
 const TIME_RANGES = ['day', 'week', 'month', 'year'];
@@ -473,18 +599,28 @@ function parseArgs(raw: string): Record<string, unknown> {
 
 // Daily search allowance per caller (account, or IP in demo mode). KV is eventually consistent,
 // so parallel requests from one client can go slightly over; that is acceptable for a free quota.
+// A daily count per caller (UTC day). `limit` is Infinity for accounts without a limit.
 type SearchQuota = { key: string; used: number; limit: number };
 
-async function readQuota(caller: string, env: Cloudflare.Env): Promise<SearchQuota> {
-  const key = `search:${new Date().toISOString().slice(0, 10)}:${caller}`;
+async function readCount(kind: 'search' | 'messages', who: Caller, limit: number, env: Cloudflare.Env): Promise<SearchQuota> {
+  const key = `${kind}:${new Date().toISOString().slice(0, 10)}:${who.caller}`;
   const used = Number((await env.SEARCH_USAGE.get(key)) ?? 0) || 0;
-  const limit = Number(env.DAILY_SEARCH_LIMIT) || 0;
   return { key, used, limit };
 }
+const readQuota = (who: Caller, env: Cloudflare.Env) =>
+  readCount('search', who, who.unlimited ? Infinity : Number(env.DAILY_SEARCH_LIMIT) || 0, env);
+const readMessages = (who: Caller, env: Cloudflare.Env) =>
+  readCount('messages', who, who.unlimited ? Infinity : Number(env.DAILY_MESSAGE_LIMIT) || 0, env);
 
-async function addSearches(quota: SearchQuota, count: number, env: Cloudflare.Env) {
+async function addCount(quota: SearchQuota, count: number, env: Cloudflare.Env) {
   if (count > 0) await env.SEARCH_USAGE.put(quota.key, String(quota.used + count), { expirationTtl: 2 * 24 * 60 * 60 });
 }
+
+// What the app shows: today's use and the limit (null: no limit).
+const shown = (q: SearchQuota, extra = 0) => {
+  const used = q.used + extra;
+  return Number.isFinite(q.limit) ? { used: Math.min(used, q.limit), limit: q.limit } : { used, limit: null };
+};
 
 async function googleTool(g: google.GoogleClient, name: string, args: Record<string, unknown>): Promise<string> {
   try {
@@ -522,6 +658,8 @@ async function runAgent(
   env: Cloudflare.Env,
   quota: SearchQuota,
   g: GoogleAccess,
+  // Set when the app reads the answer as it is written.
+  emit?: (e: StreamEvent) => void,
 ): Promise<Reply & { searches: number }> {
   const dailyLeft = Math.max(0, quota.limit - quota.used);
   const canSearch = !!env.TAVILY_API_KEY && req.research && dailyLeft > 0;
@@ -551,8 +689,16 @@ async function runAgent(
     }
     // Once the search budget is spent, stop offering the tool.
     const offered = searchLeft() > 0 ? toolList : toolList.filter((t) => (t as { function: { name: string } }).function.name !== 'web_search');
-    const choice = await callNim(messages, last ? [] : offered, env);
+    let shown = '';
+    const choice = emit
+      ? await streamNim(messages, last ? [] : offered, env, (raw) => {
+          const text = visibleSoFar(raw);
+          if (text !== shown) emit({ type: 'text', text: (shown = text) });
+        })
+      : await callNim(messages, last ? [] : offered, env);
     const calls = last ? [] : (choice?.message?.tool_calls ?? []);
+    // Text written before a tool call ("Let me check…") is replaced by the answer that follows.
+    if (calls.length > 0 && shown) emit?.({ type: 'text', text: '' });
 
     if (calls.length === 0) {
       const text = stripToolMarkup(stripThinking(choice?.message?.content ?? ''));
@@ -568,6 +714,10 @@ async function runAgent(
     // Searches in one round run in parallel; calls past the budget are refused.
     const results = calls.map(async (call): Promise<string> => {
       const args = parseArgs(call.function.arguments);
+      if (emit && call.function.name !== 'request_connection') {
+        const query = call.function.name === 'web_search' && typeof args.query === 'string' ? args.query.slice(0, 120) : undefined;
+        emit({ type: 'status', tool: call.function.name, ...(query ? { query } : {}) });
+      }
 
       if (call.function.name === 'web_search' && canSearch && typeof args.query === 'string' && args.query.trim()) {
         if (budget === null) budget = args.depth === 'deep' ? SEARCH_BUDGET.deep : SEARCH_BUDGET.quick;
@@ -666,10 +816,10 @@ export default {
     // Today's web searches for the caller, for the dashboard.
     if (pathname === '/usage') {
       if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, cors);
-      const who = await identify(request, env);
+      const who = await whoIs(request, env);
       if (!who) return json({ error: 'unauthorized' }, 401, cors);
-      const quota = await readQuota(who, env);
-      return json({ searches: { used: Math.min(quota.used, quota.limit), limit: quota.limit } }, 200, cors);
+      const [quota, sent] = await Promise.all([readQuota(who, env), readMessages(who, env)]);
+      return json({ searches: shown(quota), messages: shown(sent) }, 200, cors);
     }
 
     // Service connections (Google for now). They need an account: tokens are stored per user.
@@ -721,17 +871,24 @@ export default {
       return json({ error: 'not_configured' }, 500, cors);
     }
 
-    const req = parse(await request.json().catch(() => null));
+    const raw = await request.json().catch(() => null);
+    const req = parse(raw);
     if (!req) return json({ error: 'bad_request' }, 400, cors);
+    // `stream: true`: answer as server-sent events while the reply is written, instead of one JSON body.
+    const streaming = (raw as { stream?: unknown }).stream === true;
 
-    const caller = await identify(request, env);
-    if (!caller) return json({ error: 'unauthorized' }, 401, cors);
+    const who = await whoIs(request, env);
+    if (!who) return json({ error: 'unauthorized' }, 401, cors);
+    const caller = who.caller;
 
     if (!(await checkLimits(caller, env))) {
       return json({ error: 'rate_limited' }, 429, { ...cors, 'Retry-After': RETRY_AFTER_SECONDS });
     }
+    // The free plan's messages per day. Only answered messages count.
+    const sent = await readMessages(who, env);
+    if (sent.used >= sent.limit) return json({ error: 'daily_limit', messages: shown(sent) }, 429, cors);
 
-    try {
+    const prepare = async () => {
       const uid = userOf(caller);
       const client = uid ? await google.client(env, uid) : null;
       const has = (s: google.GoogleService) => !!client?.services.includes(s);
@@ -756,15 +913,46 @@ export default {
         );
       }
 
-      const quota = await readQuota(caller, env);
-      const { searches, ...reply } = await runAgent(req, env, quota, g);
-      ctx.waitUntil(addSearches(quota, searches, env));
-      const used = Math.min(quota.used + searches, quota.limit);
-      return json({ ...reply, usage: { searches: { used, limit: quota.limit } } }, 200, cors);
-    } catch (e) {
-      if (e instanceof UpstreamError) return json({ error: e.code }, e.status, cors);
+      return { g, quota: await readQuota(who, env) };
+    };
+    const answer = async (emit?: (e: StreamEvent) => void) => {
+      const { g, quota } = await prepare();
+      const { searches, ...reply } = await runAgent(req, env, quota, g, emit);
+      ctx.waitUntil(Promise.all([addCount(quota, searches, env), addCount(sent, 1, env)]));
+      return { ...reply, usage: { searches: shown(quota, searches), messages: shown(sent, 1) } };
+    };
+    const errorCode = (e: unknown) => {
+      if (e instanceof UpstreamError) return e;
       console.error('agent failed', e);
-      return json({ error: 'upstream_error' }, 502, cors);
+      return new UpstreamError('upstream_error', 502);
+    };
+
+    if (streaming) {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = writable.getWriter();
+      const encoder = new TextEncoder();
+      let open = true;
+      const send = (e: StreamEvent) => {
+        if (!open) return;
+        writer.write(encoder.encode(`data: ${JSON.stringify(e)}\n\n`)).catch(() => (open = false));
+      };
+      ctx.waitUntil(
+        answer(send)
+          .then((reply) => send({ type: 'done', reply }))
+          .catch((e) => send({ type: 'error', error: errorCode(e).code }))
+          .finally(() => writer.close().catch(() => {})),
+      );
+      return new Response(readable, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', ...cors },
+      });
+    }
+
+    try {
+      return json(await answer(), 200, cors);
+    } catch (e) {
+      const err = errorCode(e);
+      return json({ error: err.code }, err.status, cors);
     }
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

@@ -1,3 +1,4 @@
+import { fetch as streamingFetch } from 'expo/fetch';
 import { accessToken } from '@/lib/auth';
 import type { Lang } from '@/lib/i18n';
 
@@ -5,7 +6,7 @@ import type { Lang } from '@/lib/i18n';
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
 export const AGENT_URL = process.env.EXPO_PUBLIC_AGENT_URL?.replace(/\/+$/, '') ?? '';
 
-export type AgentErrorCode = 'network' | 'timeout' | 'rate_limited' | 'blocked' | 'unauthorized' | 'failed';
+export type AgentErrorCode = 'network' | 'timeout' | 'rate_limited' | 'daily_limit' | 'blocked' | 'unauthorized' | 'failed';
 
 export class AgentError extends Error {
   constructor(public code: AgentErrorCode) {
@@ -24,7 +25,9 @@ export type AgentTurn = { role: 'user' | 'agent'; text: string };
 export type AgentService = { id: string; name: string; connected: boolean };
 export type AgentSource = { title: string; url: string };
 export type ConnectRequest = { service: string; reason: string };
-export type SearchUsage = { used: number; limit: number };
+// Today's use of a daily allowance; `limit` null means no limit.
+export type Quota = { used: number; limit: number | null };
+export type Usage = { searches: Quota; messages?: Quota };
 
 // Something the agent prepared that only happens after the user approves it in the app.
 export type SendEmail = { id: string; kind: 'send_email'; to: string[]; cc: string[]; subject: string; body: string };
@@ -51,7 +54,7 @@ export type AgentReply = {
   sources: AgentSource[];
   connect: ConnectRequest[];
   actions: PendingAction[];
-  usage?: SearchUsage;
+  usage?: Usage;
 };
 // `services`: app service ids the granted Google permissions cover (gmail, calendar, drive, contacts).
 export type GoogleStatus = { available: boolean; connected: boolean; email: string | null; services?: string[] };
@@ -101,13 +104,21 @@ export async function runApproved(action: PendingAction): Promise<{ link?: strin
   return { link: data.result?.link || undefined };
 }
 
-function parseUsage(v: unknown): SearchUsage | undefined {
-  const s = (v as { searches?: { used?: unknown; limit?: unknown } } | undefined)?.searches;
-  return s && typeof s.used === 'number' && typeof s.limit === 'number' ? { used: s.used, limit: s.limit } : undefined;
+function parseQuota(v: unknown): Quota | undefined {
+  const q = v as { used?: unknown; limit?: unknown } | undefined;
+  if (!q || typeof q.used !== 'number') return undefined;
+  if (typeof q.limit === 'number' || q.limit === null) return { used: q.used, limit: q.limit };
+  return undefined;
+}
+
+function parseUsage(v: unknown): Usage | undefined {
+  const u = v as { searches?: unknown; messages?: unknown } | undefined;
+  const searches = parseQuota(u?.searches);
+  return searches ? { searches, messages: parseQuota(u?.messages) } : undefined;
 }
 
 // Today's web searches for the signed-in user (or this device's IP in demo mode).
-export async function fetchUsage(): Promise<SearchUsage | undefined> {
+export async function fetchUsage(): Promise<Usage | undefined> {
   if (!AGENT_URL) return undefined;
   const token = await accessToken();
   try {
@@ -131,11 +142,78 @@ function trim(history: AgentTurn[]) {
   return kept;
 }
 
+// While an answer is being made: the text written so far, or the tool the agent is using.
+export type AgentProgress = { text: string; tool?: string; query?: string };
+
+function toReply(data: Partial<Omit<AgentReply, 'usage'>> & { usage?: unknown }): AgentReply | null {
+  if (!data.text) return null;
+  return {
+    text: data.text,
+    sources: Array.isArray(data.sources) ? data.sources.filter((s) => /^https?:\/\//.test(s?.url ?? '')) : [],
+    connect: Array.isArray(data.connect) ? data.connect : [],
+    actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ ...a, status: 'pending' as const })) : [],
+    usage: parseUsage(data.usage),
+  };
+}
+
+function toError(code: string | undefined, status: number) {
+  if (code === 'rate_limited') return new AgentError('rate_limited');
+  if (code === 'daily_limit') return new AgentError('daily_limit');
+  if (code === 'blocked') return new AgentError('blocked');
+  if (status === 401) return new AgentError('unauthorized');
+  return new AgentError('failed');
+}
+
+type StreamEvent =
+  | { type: 'text'; text: string }
+  | { type: 'status'; tool: string; query?: string }
+  | { type: 'done'; reply: Partial<Omit<AgentReply, 'usage'>> & { usage?: unknown } }
+  | { type: 'error'; error: string };
+
+// Reads the Worker's server-sent events until the final reply.
+async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: AgentProgress) => void): Promise<AgentReply> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split('\n\n');
+    buffer = events.pop() ?? '';
+    for (const block of events) {
+      const line = block.split('\n').find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      let e: StreamEvent;
+      try {
+        e = JSON.parse(line.slice(5).trim()) as StreamEvent;
+      } catch {
+        continue;
+      }
+      if (e.type === 'text') {
+        text = e.text;
+        onProgress({ text });
+      } else if (e.type === 'status') {
+        onProgress({ text, tool: e.tool, query: e.query });
+      } else if (e.type === 'done') {
+        const reply = toReply(e.reply);
+        if (reply) return reply;
+        throw new AgentError('failed');
+      } else if (e.type === 'error') {
+        throw toError(e.error, 200);
+      }
+    }
+  }
+  throw new AgentError('network');
+}
+
 export async function askAgent(
   history: AgentTurn[],
   lang: Lang,
   services: AgentService[],
   agents: { research: boolean; mail: boolean; schedule: boolean },
+  onProgress?: (p: AgentProgress) => void,
 ): Promise<AgentReply> {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // Signed-in users send their Supabase access token; the Worker checks it and counts limits per account.
@@ -143,32 +221,26 @@ export async function askAgent(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-  let res: Response;
   try {
-    res = await fetch(`${AGENT_URL}/chat`, {
+    // expo/fetch can read a response as it arrives on iOS and Android; on the web it is the browser's fetch.
+    const res = await streamingFetch(`${AGENT_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone }),
+      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress }),
       signal: controller.signal,
     });
-  } catch {
+
+    if (res.ok && onProgress && res.body && res.headers.get('content-type')?.includes('text/event-stream')) {
+      return await readStream(res.body as ReadableStream<Uint8Array>, onProgress);
+    }
+    const data = (await res.json().catch(() => ({}))) as Partial<Omit<AgentReply, 'usage'>> & { error?: string; usage?: unknown };
+    const reply = res.ok ? toReply(data) : null;
+    if (reply) return reply;
+    throw toError(data.error, res.status);
+  } catch (e) {
+    if (e instanceof AgentError) throw e;
     throw new AgentError(controller.signal.aborted ? 'timeout' : 'network');
   } finally {
     clearTimeout(timer);
   }
-
-  const data = (await res.json().catch(() => ({}))) as Partial<Omit<AgentReply, 'usage'>> & { error?: string; usage?: unknown };
-  if (res.ok && data.text) {
-    return {
-      text: data.text,
-      sources: Array.isArray(data.sources) ? data.sources.filter((s) => /^https?:\/\//.test(s?.url ?? '')) : [],
-      connect: Array.isArray(data.connect) ? data.connect : [],
-      actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ ...a, status: 'pending' as const })) : [],
-      usage: parseUsage(data.usage),
-    };
-  }
-  if (data.error === 'rate_limited') throw new AgentError('rate_limited');
-  if (data.error === 'blocked') throw new AgentError('blocked');
-  if (res.status === 401) throw new AgentError('unauthorized');
-  throw new AgentError('failed');
 }

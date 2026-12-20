@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
-import { Linking, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, Platform, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
+import { Markdown } from '@/components/Markdown';
 import { useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useWorkspace } from '@/lib/workspace';
@@ -11,7 +12,7 @@ import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
-  const { current, thinking, send, decide } = useChat();
+  const { current, thinking, live, send, decide } = useChat();
   const { services, connect } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
@@ -19,7 +20,7 @@ export function Chat() {
 
   useEffect(() => {
     scroll.current?.scrollToEnd({ animated: true });
-  }, [messages.length, thinking]);
+  }, [messages.length, thinking, live?.text, live?.tool]);
 
   if (messages.length === 0) {
     return (
@@ -57,7 +58,11 @@ export function Chat() {
           <View key={m.id} style={styles.theirs}>
             <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatar} />
             <View style={styles.theirsBody}>
-              <Text style={[styles.theirsText, m.failed && styles.failed]}>{m.text}</Text>
+              {m.failed ? (
+                <Text style={[styles.theirsText, styles.failed]}>{m.text}</Text>
+              ) : (
+                <Markdown text={m.text} style={styles.theirsText} />
+              )}
 
               {m.connect?.map((c) => {
                 const service = services.find((s) => s.id === c.service);
@@ -108,12 +113,43 @@ export function Chat() {
         ),
       )}
       {thinking && (
-        <View style={styles.theirs} accessibilityLabel={t.chat.workingLabel}>
-          <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatar} />
-          <Text style={styles.thinking}>{t.chat.working}</Text>
+        <View style={styles.theirs} accessibilityLabel={live?.text ? undefined : t.chat.workingLabel}>
+          <SpinningLogo />
+          {live?.text ? (
+            <View style={styles.theirsBody}>
+              <Markdown text={live.text} style={styles.theirsText} trailing={<Text style={styles.cursor}> ▍</Text>} />
+            </View>
+          ) : (
+            <Text style={styles.thinking} numberOfLines={1}>
+              {live?.tool ? t.chat.tool(live.tool, live.query) : t.chat.working}
+            </Text>
+          )}
         </View>
       )}
     </ScrollView>
+  );
+}
+
+// The avatar turns while the agent thinks or writes: one eased turn after another.
+function SpinningLogo() {
+  const turn = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(turn, {
+        toValue: 1,
+        duration: 1400,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [turn]);
+  const rotate = turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return (
+    <Animated.View style={[styles.avatar, { transform: [{ rotate }] }]}>
+      <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatarImage} />
+    </Animated.View>
   );
 }
 
@@ -186,6 +222,10 @@ const styles = StyleSheet.create({
     height: 20,
     marginTop: 1,
   },
+  avatarImage: {
+    width: 20,
+    height: 20,
+  },
   theirsBody: {
     flexShrink: 1,
     gap: 10,
@@ -219,6 +259,10 @@ const styles = StyleSheet.create({
   },
   thinking: {
     ...font(14, 'light', 21),
+    color: colors.caption,
+    flexShrink: 1,
+  },
+  cursor: {
     color: colors.caption,
   },
 });

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
+import type { Quota } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
@@ -98,11 +99,8 @@ export function Profile() {
           <Text style={ui.strong}>{t.plan.free}</Text>
           <Text style={ui.small}>{t.plan.resets(resetAt)}</Text>
         </View>
-        <Meter label={t.plan.searches} used={usage?.used ?? null} limit={usage?.limit ?? null} />
-        <View style={styles.planRow}>
-          <Text style={ui.body}>{t.plan.messages}</Text>
-          <Text style={styles.value}>{t.plan.messagesLimit}</Text>
-        </View>
+        <Meter label={t.plan.searches} quota={usage?.searches} fullNote={t.plan.searchesFull} />
+        <Meter label={t.plan.messages} quota={usage?.messages} fullNote={t.plan.messagesFull} />
         <View style={styles.planRow}>
           <Text style={ui.body}>{t.plan.agents}</Text>
           <Text style={styles.value}>{t.plan.agentsLimit}</Text>
@@ -157,24 +155,26 @@ export function Profile() {
 }
 
 // "Web searches today 3 / 10" with a bar. Black fill on a light track, like the dashboard chart.
-function Meter({ label, used, limit }: { label: string; used: number | null; limit: number | null }) {
+// `quota` undefined: not known yet. A null limit means no limit: the count shows, without a bar.
+function Meter({ label, quota, fullNote }: { label: string; quota: Quota | undefined; fullNote: string }) {
   const { t } = useT();
-  const share = used !== null && limit ? Math.min(1, used / limit) : 0;
-  const full = used !== null && limit !== null && used >= limit;
+  const unlimited = quota?.limit === null;
+  const limit = quota?.limit ?? 0;
+  const share = quota && limit ? Math.min(1, quota.used / limit) : 0;
+  const full = !!quota && !unlimited && quota.used >= limit;
+  const value = !quota ? '–' : unlimited ? t.plan.unlimited(quota.used) : `${quota.used} / ${limit}`;
   return (
     <View style={styles.meter}>
       <View style={styles.planRow}>
         <Text style={ui.body}>{label}</Text>
-        <Text style={[styles.value, full && styles.full]}>{used === null || limit === null ? '–' : `${used} / ${limit}`}</Text>
+        <Text style={[styles.value, full && styles.full]}>{value}</Text>
       </View>
-      <View
-        style={styles.track}
-        accessibilityRole="progressbar"
-        accessibilityValue={{ min: 0, max: limit ?? 0, now: used ?? 0 }}
-      >
-        <View style={[styles.fill, { width: `${share * 100}%` }, full && styles.fillFull]} />
-      </View>
-      {full ? <Text style={[ui.small, styles.full]}>{t.plan.searchesFull}</Text> : null}
+      {unlimited ? null : (
+        <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: limit, now: quota?.used ?? 0 }}>
+          <View style={[styles.fill, { width: `${share * 100}%` }, full && styles.fillFull]} />
+        </View>
+      )}
+      {full ? <Text style={[ui.small, styles.full]}>{fullNote}</Text> : null}
     </View>
   );
 }
