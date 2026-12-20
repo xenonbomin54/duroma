@@ -1,0 +1,192 @@
+import { Image } from 'expo-image';
+import { useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, font } from '@/theme/type';
+
+const tabs = [
+  {
+    key: 'home',
+    label: 'Home',
+    active: require('../../assets/icons/tab-home-active.svg'),
+    inactive: require('../../assets/icons/tab-home-inactive.svg'),
+  },
+  {
+    key: 'dashboard',
+    label: 'Dashboard',
+    active: require('../../assets/icons/tab-dashboard-active.svg'),
+    inactive: require('../../assets/icons/tab-dashboard-inactive.svg'),
+  },
+  {
+    key: 'history',
+    label: 'History',
+    active: require('../../assets/icons/tab-history-active.svg'),
+    inactive: require('../../assets/icons/tab-history-inactive.svg'),
+  },
+  {
+    key: 'connect',
+    label: 'Connections',
+    active: require('../../assets/icons/tab-connect-active.svg'),
+    inactive: require('../../assets/icons/tab-connect-inactive.svg'),
+  },
+  {
+    key: 'profile',
+    label: 'Profile',
+    active: require('../../assets/icons/tab-profile-active.svg'),
+    inactive: require('../../assets/icons/tab-profile-inactive.svg'),
+  },
+] as const;
+
+type TabKey = (typeof tabs)[number]['key'];
+
+export default function Home() {
+  const insets = useSafeAreaInsets();
+  const [tab, setTab] = useState<TabKey>('home');
+  const [message, setMessage] = useState('');
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.column}>
+        <View style={[styles.header, { marginTop: Math.max(39, insets.top) }]}>
+          <Image source={require('../../assets/images/logo-small.svg')} style={styles.headerIcon} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Menu" hitSlop={8}>
+            <Image source={require('../../assets/icons/menu.svg')} style={styles.headerIcon} />
+          </Pressable>
+        </View>
+
+        <View style={styles.body} />
+
+        {tab === 'home' && (
+          <View style={styles.composer}>
+            <View style={styles.field}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Attach" hitSlop={10} style={styles.plus}>
+                <Image source={require('../../assets/icons/plus.svg')} style={styles.plusIcon} />
+              </Pressable>
+              <TextInput
+                value={message}
+                onChangeText={setMessage}
+                style={styles.input}
+                returnKeyType="send"
+                onSubmitEditing={() => setMessage('')}
+              />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              onPress={() => setMessage('')}
+              style={styles.send}
+            >
+              <Image source={require('../../assets/icons/send.svg')} style={styles.sendIcon} />
+            </Pressable>
+          </View>
+        )}
+      </View>
+
+      <View style={[styles.tabBar, { paddingBottom: Math.max(29, insets.bottom) }]}>
+        <View style={styles.tabRow}>
+          {tabs.map((t) => (
+            <Pressable
+              key={t.key}
+              accessibilityRole="tab"
+              accessibilityLabel={t.label}
+              accessibilityState={{ selected: tab === t.key }}
+              onPress={() => setTab(t.key)}
+              hitSlop={12}
+            >
+              <Image source={tab === t.key ? t.active : t.inactive} style={styles.tabIcon} />
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.white,
+  },
+  column: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 402,
+    alignSelf: 'center',
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingLeft: 29,
+    paddingRight: 24,
+  },
+  headerIcon: {
+    width: 30,
+    height: 30,
+  },
+  body: {
+    flex: 1,
+  },
+  composer: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    width: 324,
+    marginBottom: 38,
+  },
+  field: {
+    width: 284,
+    height: 40,
+    borderWidth: 2,
+    borderColor: colors.black,
+    borderTopLeftRadius: 20,
+    borderBottomLeftRadius: 20,
+    backgroundColor: colors.white,
+    justifyContent: 'center',
+  },
+  plus: {
+    position: 'absolute',
+    left: 14,
+    top: 11,
+    zIndex: 1,
+  },
+  plusIcon: {
+    width: 13,
+    height: 13,
+  },
+  input: {
+    ...font(14, 'regular', 17),
+    height: '100%',
+    paddingLeft: 36,
+    paddingRight: 10,
+    color: colors.black,
+  },
+  send: {
+    width: 40,
+    height: 40,
+    backgroundColor: colors.black,
+    borderTopRightRadius: 20,
+    borderBottomRightRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendIcon: {
+    width: 20,
+    height: 20,
+  },
+  tabBar: {
+    backgroundColor: colors.white,
+    paddingTop: 14,
+    boxShadow: '0px 0px 25px 0px rgba(0, 0, 0, 0.25)',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 402,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+  },
+  tabIcon: {
+    width: 30,
+    height: 30,
+  },
+});
