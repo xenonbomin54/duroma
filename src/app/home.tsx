@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Animated, PanResponder, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chat } from '@/components/Chat';
 import { ChromeInsets, EdgeBlur } from '@/components/Chrome';
@@ -49,7 +49,37 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const { t } = useT();
   const params = useLocalSearchParams<{ tab?: string }>();
-  const [tab, setTab] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
+  const [tab, setTabState] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
+  // The content slides with a horizontal swipe; past the threshold it moves to the next or previous tab.
+  const slide = useRef(new Animated.Value(0)).current;
+  const tabRef = useRef(tab);
+  const setTab = (key: TabKey) => {
+    tabRef.current = key;
+    setTabState(key);
+  };
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        // Only clearly sideways moves: vertical scrolling stays with the lists.
+        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        onPanResponderMove: (_, g) => slide.setValue(g.dx * 0.35),
+        onPanResponderRelease: (_, g) => {
+          const index = tabs.findIndex((x) => x.key === tabRef.current);
+          const step = g.dx < -60 || g.vx < -0.5 ? 1 : g.dx > 60 || g.vx > 0.5 ? -1 : 0;
+          const next = tabs[index + step];
+          if (step !== 0 && next) {
+            setMenuOpen(false);
+            setTab(next.key);
+            // The new tab comes in from the side the finger moved away from.
+            slide.setValue(step * 48);
+          }
+          Animated.spring(slide, { toValue: 0, useNativeDriver: false, bounciness: 0, speed: 18 }).start();
+        },
+        onPanResponderTerminate: () => Animated.spring(slide, { toValue: 0, useNativeDriver: false }).start(),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const [message, setMessage] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const { send, thinking } = useChat();
@@ -73,13 +103,13 @@ export default function Home() {
     <View style={styles.screen}>
       <View style={styles.column}>
         <ChromeInsets.Provider value={chrome}>
-          <View style={StyleSheet.absoluteFill}>
+          <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: slide }] }]} {...swipe.panHandlers}>
             {tab === 'home' && <Chat />}
             {tab === 'dashboard' && <Dashboard />}
             {tab === 'history' && <History onOpen={() => setTab('home')} />}
             {tab === 'connect' && <Connections />}
             {tab === 'profile' && <Profile />}
-          </View>
+          </Animated.View>
         </ChromeInsets.Provider>
 
         {/* A solid white band behind the logo and menu, then blur fading out below it. */}
@@ -132,7 +162,7 @@ export default function Home() {
         {menuOpen && <Menu top={headerTop + HEADER + 8} onClose={() => setMenuOpen(false)} onTab={(k) => setTab(k)} />}
       </View>
 
-      <View style={[styles.tabBar, { paddingBottom: Math.max(29, insets.bottom) }]}>
+      <View style={[styles.tabBar, { paddingBottom: insets.bottom > 0 ? Math.max(14, insets.bottom - 14) : 14 }]}>
         <View style={styles.tabRow}>
           {tabs.map((item) => (
             <Pressable
@@ -241,7 +271,7 @@ const styles = StyleSheet.create({
   },
   tabBar: {
     backgroundColor: colors.white,
-    paddingTop: 14,
+    paddingTop: 12,
     boxShadow: '0px 0px 25px 0px rgba(0, 0, 0, 0.25)',
   },
   tabRow: {

@@ -12,7 +12,7 @@ import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
-  const { current, thinking, live, send, decide } = useChat();
+  const { loaded, current, thinking, live, send, decide } = useChat();
   const { services, connect } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
@@ -21,6 +21,9 @@ export function Chat() {
   useEffect(() => {
     scroll.current?.scrollToEnd({ animated: true });
   }, [messages.length, thinking, live?.text, live?.tool]);
+
+  // While the account's history loads, show nothing rather than a blank new chat that then jumps.
+  if (!loaded) return null;
 
   if (messages.length === 0) {
     return (

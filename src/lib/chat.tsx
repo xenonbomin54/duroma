@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { AGENT_URL, AgentError, AgentProgress, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
@@ -129,6 +130,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<Conversation[]>(() => (demo ? seed(t) : []));
   const [loaded, setLoaded] = useState(demo);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  // The open conversation is remembered per account, so home shows it again after a restart.
+  // '' means the user chose New chat.
+  const currentKey = `duroma.chat.current.${userId ?? 'local'}`;
+  const select = (id: string | null) => {
+    setCurrentId(id);
+    if (userId) AsyncStorage.setItem(currentKey, id ?? '').catch(() => {});
+  };
   const [thinking, setThinking] = useState(false);
   const [progress, setProgress] = useState<(AgentProgress & { conversation: string }) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,18 +156,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
     setLoaded(false);
     let cancelled = false;
-    supabase
-      .from('conversations')
-      .select('id, title, updated_at, messages(*)')
-      .order('updated_at', { ascending: false })
-      .order('created_at', { referencedTable: 'messages', ascending: true })
-      .limit(LOAD_LIMIT)
-      .then(({ data, error }) => {
-        if (cancelled) return;
-        if (error) console.warn('history not loaded', error.message);
-        setConversations(((data ?? []) as ConversationRow[]).map(fromRow));
-        setLoaded(true);
-      });
+    Promise.all([
+      supabase
+        .from('conversations')
+        .select('id, title, updated_at, messages(*)')
+        .order('updated_at', { ascending: false })
+        .order('created_at', { referencedTable: 'messages', ascending: true })
+        .limit(LOAD_LIMIT),
+      AsyncStorage.getItem(currentKey).catch(() => null),
+    ]).then(([{ data, error }, remembered]) => {
+      if (cancelled) return;
+      if (error) console.warn('history not loaded', error.message);
+      const list = ((data ?? []) as ConversationRow[]).map(fromRow);
+      setConversations(list);
+      // Reopen the conversation the user was in; with nothing remembered, the latest one.
+      if (remembered !== '') {
+        setCurrentId(list.find((c) => c.id === remembered)?.id ?? list[0]?.id ?? null);
+      }
+      setLoaded(true);
+    });
     return () => {
       cancelled = true;
     };
@@ -232,7 +247,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       id = nextId();
       const title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
       setConversations((list) => [{ id: id!, title, updatedAt: Date.now(), messages: [] }, ...list]);
-      setCurrentId(id);
+      select(id);
       if (persist && supabase) {
         created.current.set(
           id,
@@ -331,8 +346,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         thinking,
         live: thinking && progress && progress.conversation === currentId ? progress : null,
         send,
-        open: setCurrentId,
-        startNew: () => setCurrentId(null),
+        open: select,
+        startNew: () => select(null),
         decide,
       }}
     >

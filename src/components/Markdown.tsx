@@ -1,5 +1,5 @@
 import { Fragment, ReactNode } from 'react';
-import { Linking, Platform, ScrollView, StyleSheet, Text, TextStyle, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, TextStyle, View } from 'react-native';
 import { colors, font } from '@/theme/type';
 
 // A small Markdown renderer for agent replies: headings, lists, quotes, code, rules and inline
@@ -181,13 +181,12 @@ export function Markdown({ text, style, trailing }: { text: string; style: TextS
             );
           case 'code':
             return (
+              // Long lines wrap: a sideways swipe belongs to the tabs.
               <View key={i} style={styles.codeBlock}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <Text style={styles.codeBlockText} selectable>
-                    {b.text}
-                    {tail(i)}
-                  </Text>
-                </ScrollView>
+                <Text style={styles.codeBlockText} selectable>
+                  {b.text}
+                  {tail(i)}
+                </Text>
               </View>
             );
           case 'rule':
