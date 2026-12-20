@@ -32,14 +32,22 @@ npm run android  # Android 에뮬레이터
 
 ```
 앱 ──POST /chat──▶ Worker (키 보관, 시스템 프롬프트, 사용량 제한) ──▶ NIM /v1/chat/completions
+                         └─ 모델이 필요하다고 판단하면 ──▶ Tavily 웹 검색
 ```
+
+모델에게는 도구 두 개가 주어지고, 쓸지 말지는 모델이 질문을 보고 정합니다.
+
+- `web_search`: 최신 정보(뉴스, 날씨, 가격, 일정 등)가 필요할 때 Tavily로 검색합니다. 앱은 답변 아래에 출처 링크를 보여 줍니다. `TAVILY_API_KEY`가 없으면 이 도구는 빠집니다.
+- `request_connection`: 연결되지 않은 서비스(예: Slack)가 필요하면 연결을 요청합니다. 앱은 답변 아래에 연결 카드를 띄우고, 버튼을 누르면 연동 탭의 상태가 바뀝니다. 실제 서비스 인증(OAuth)은 아직 없습니다.
+
+한 번의 요청에서 도구는 최대 두 차례까지 쓰고, 그다음에는 반드시 답하게 합니다.
 
 ### 로컬에서 실행
 
 ```bash
 cd worker
 npm install
-cp .dev.vars.example .dev.vars   # NVIDIA_API_KEY 입력
+cp .dev.vars.example .dev.vars   # NVIDIA_API_KEY, TAVILY_API_KEY 입력
 npm run dev                      # http://localhost:8787
 ```
 
@@ -57,6 +65,7 @@ cp .env.example .env             # EXPO_PUBLIC_AGENT_URL=http://127.0.0.1:8787
 cd worker
 npx wrangler login
 npx wrangler secret put NVIDIA_API_KEY
+npx wrangler secret put TAVILY_API_KEY   # 웹 검색용, 선택 (tavily.com, 무료 월 1,000회)
 npm run deploy                   # https://duroma-agent.<계정>.workers.dev
 ```
 

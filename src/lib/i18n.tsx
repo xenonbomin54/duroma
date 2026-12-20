@@ -69,6 +69,10 @@ const en = {
     send: 'Send',
     working: 'Working on it…',
     workingLabel: 'Agent is working',
+    sources: 'Sources',
+    connectTitle: (service: string) => `Connect ${service}`,
+    connectAction: 'Connect',
+    connectDone: 'Connected',
     errors: {
       network: 'I can’t reach the agent server. Check your connection and try again.',
       timeout: 'The agent took too long to answer. Please try again.',
@@ -256,6 +260,10 @@ const ko: Strings = {
     send: '보내기',
     working: '작업 중…',
     workingLabel: '에이전트가 작업 중입니다',
+    sources: '출처',
+    connectTitle: (service: string) => `${service} 연결이 필요해요`,
+    connectAction: '연결하기',
+    connectDone: '연결됨',
     errors: {
       network: '에이전트 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
       timeout: '응답이 너무 오래 걸려요. 다시 시도해 주세요.',

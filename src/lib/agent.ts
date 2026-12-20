@@ -15,9 +15,14 @@ export class AgentError extends Error {
 // The Worker accepts at most 30 messages; keep the most recent ones that fit.
 const MAX_MESSAGES = 30;
 const MAX_TOTAL = 20000;
-const TIMEOUT_MS = 30_000;
+// Web searches add a few seconds, so allow more than a plain model call.
+const TIMEOUT_MS = 60_000;
 
 export type AgentTurn = { role: 'user' | 'agent'; text: string };
+export type AgentService = { id: string; name: string; connected: boolean };
+export type AgentSource = { title: string; url: string };
+export type ConnectRequest = { service: string; reason: string };
+export type AgentReply = { text: string; sources: AgentSource[]; connect: ConnectRequest[] };
 
 function trim(history: AgentTurn[]) {
   const kept: AgentTurn[] = [];
@@ -32,7 +37,7 @@ function trim(history: AgentTurn[]) {
   return kept;
 }
 
-export async function askAgent(history: AgentTurn[], lang: Lang, services: string[]): Promise<string> {
+export async function askAgent(history: AgentTurn[], lang: Lang, services: AgentService[]): Promise<AgentReply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
@@ -50,8 +55,14 @@ export async function askAgent(history: AgentTurn[], lang: Lang, services: strin
     clearTimeout(timer);
   }
 
-  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
-  if (res.ok && data.text) return data.text;
+  const data = (await res.json().catch(() => ({}))) as Partial<AgentReply> & { error?: string };
+  if (res.ok && data.text) {
+    return {
+      text: data.text,
+      sources: Array.isArray(data.sources) ? data.sources.filter((s) => /^https?:\/\//.test(s?.url ?? '')) : [],
+      connect: Array.isArray(data.connect) ? data.connect : [],
+    };
+  }
   if (data.error === 'rate_limited') throw new AgentError('rate_limited');
   if (data.error === 'blocked') throw new AgentError('blocked');
   throw new AgentError('failed');

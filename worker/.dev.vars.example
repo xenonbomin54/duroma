@@ -1,2 +1,4 @@
 # Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
 NVIDIA_API_KEY="your-nvidia-api-key"
+# Optional: enables the web_search tool.
+TAVILY_API_KEY="your-tavily-api-key"

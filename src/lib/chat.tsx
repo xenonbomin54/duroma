@@ -1,10 +1,18 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { AGENT_URL, AgentError, askAgent } from '@/lib/agent';
+import { AGENT_URL, AgentError, AgentSource, askAgent, ConnectRequest } from '@/lib/agent';
 import { Strings, useT } from '@/lib/i18n';
 import { useWorkspace } from '@/lib/workspace';
 
 // `failed` marks a reply that is an error notice, not something the agent said.
-export type Message = { id: string; from: 'me' | 'agent'; text: string; failed?: boolean };
+// `sources` are web pages the agent searched; `connect` are services it asked the user to connect.
+export type Message = {
+  id: string;
+  from: 'me' | 'agent';
+  text: string;
+  failed?: boolean;
+  sources?: AgentSource[];
+  connect?: ConnectRequest[];
+};
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[] };
 
 const minute = 60 * 1000;
@@ -123,10 +131,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       role: m.from === 'me' ? ('user' as const) : ('agent' as const),
       text: m.text,
     }));
-    const connected = services.filter((s) => s.connected).map((s) => s.name);
+    const serviceList = services.map((s) => ({ id: s.id, name: s.name, connected: s.connected }));
 
-    askAgent(history, lang, connected)
-      .then((answer) => append(target, { id: nextId(), from: 'agent', text: answer }))
+    askAgent(history, lang, serviceList)
+      .then((answer) =>
+        append(target, {
+          id: nextId(),
+          from: 'agent',
+          text: answer.text,
+          sources: answer.sources.length > 0 ? answer.sources : undefined,
+          connect: answer.connect.length > 0 ? answer.connect : undefined,
+        }),
+      )
       .catch((e) => {
         const code = e instanceof AgentError ? e.code : 'failed';
         append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true });

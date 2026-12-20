@@ -1,13 +1,16 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
-import { Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
+import { Pill, ui } from '@/components/kit';
 import { useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
+import { useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
   const { current, thinking, send } = useChat();
+  const { services, toggleService } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const messages = current?.messages ?? [];
 
@@ -50,7 +53,49 @@ export function Chat() {
         ) : (
           <View key={m.id} style={styles.theirs}>
             <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatar} />
-            <Text style={[styles.theirsText, m.failed && styles.failed]}>{m.text}</Text>
+            <View style={styles.theirsBody}>
+              <Text style={[styles.theirsText, m.failed && styles.failed]}>{m.text}</Text>
+
+              {m.connect?.map((c) => {
+                const service = services.find((s) => s.id === c.service);
+                if (!service) return null;
+                return (
+                  <View key={c.service} style={[ui.box, styles.connect]}>
+                    <View style={styles.connectText}>
+                      <Text style={ui.strong}>{t.chat.connectTitle(service.name)}</Text>
+                      {c.reason ? <Text style={ui.small}>{c.reason}</Text> : null}
+                    </View>
+                    <Pill
+                      on={service.connected}
+                      role="button"
+                      label={service.connected ? t.chat.connectDone : t.chat.connectAction}
+                      accessibilityLabel={t.chat.connectTitle(service.name)}
+                      onPress={() => {
+                        if (!service.connected) toggleService(service.id);
+                      }}
+                    />
+                  </View>
+                );
+              })}
+
+              {m.sources && m.sources.length > 0 && (
+                <View style={styles.sources}>
+                  <Text style={ui.small}>{t.chat.sources}</Text>
+                  {m.sources.map((src, i) => (
+                    <Pressable
+                      key={src.url}
+                      accessibilityRole="link"
+                      onPress={() => Linking.openURL(src.url)}
+                      hitSlop={4}
+                    >
+                      <Text style={styles.sourceText} numberOfLines={1}>
+                        {i + 1}. {src.title}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </View>
           </View>
         ),
       )}
@@ -133,10 +178,33 @@ const styles = StyleSheet.create({
     height: 20,
     marginTop: 1,
   },
+  theirsBody: {
+    flexShrink: 1,
+    gap: 10,
+  },
   theirsText: {
     ...font(14, 'light', 21),
     color: colors.black,
-    flexShrink: 1,
+  },
+  connect: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 10,
+    gap: 10,
+  },
+  connectText: {
+    flex: 1,
+    gap: 3,
+  },
+  sources: {
+    gap: 4,
+  },
+  sourceText: {
+    ...font(12, 'regular', 16),
+    color: colors.black,
+    textDecorationLine: 'underline',
   },
   failed: {
     color: colors.caption,
