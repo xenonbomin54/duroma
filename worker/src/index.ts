@@ -1,15 +1,17 @@
 // duroma agent proxy.
-// The app sends the conversation here; this Worker adds the Gemini API key (a Worker secret)
-// and the system instruction, calls Gemini and returns the reply text.
+// The app sends the conversation here; this Worker adds the NVIDIA API key (a Worker secret)
+// and the system prompt, calls the hosted NVIDIA NIM chat API and returns the reply text.
 // The key never ships inside the app.
 
 declare global {
   namespace Cloudflare {
     interface Env {
-      GEMINI_API_KEY: string;
+      NVIDIA_API_KEY: string;
     }
   }
 }
+
+const NIM_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
 type Lang = 'en' | 'ko';
 type IncomingMessage = { role: 'user' | 'agent'; text: string };
@@ -19,8 +21,9 @@ const MAX_MESSAGES = 30;
 const MAX_TEXT = 4000;
 const MAX_TOTAL = 20000;
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const RETRY_AFTER_SECONDS = '60';
 
-function systemInstruction(lang: Lang, services: string[]) {
+function systemPrompt(lang: Lang, services: string[]) {
   const connected = services.length > 0 ? services.join(', ') : 'none';
   return [
     'You are duroma, a personal AI agent inside a mobile app.',
@@ -62,9 +65,21 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Expose-Headers': 'Retry-After',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
+}
+
+// Two limits: one per client so a single caller can't drain the budget, and one shared by everyone
+// so the total model spend stays bounded. The client key is the IP (the app has no accounts yet),
+// so people behind the same IP share a limit.
+async function checkLimits(request: Request, env: Cloudflare.Env): Promise<boolean> {
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const client = await env.CLIENT_LIMITER.limit({ key: `chat:${ip}` });
+  if (!client.success) return false;
+  const global = await env.GLOBAL_LIMITER.limit({ key: 'chat:all' });
+  return global.success;
 }
 
 function json(data: unknown, status: number, headers: Record<string, string>) {
@@ -74,50 +89,70 @@ function json(data: unknown, status: number, headers: Record<string, string>) {
   });
 }
 
-type GeminiResponse = {
-  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
-  promptFeedback?: { blockReason?: string };
-  error?: { message?: string; status?: string };
+type NimResponse = {
+  choices?: { message?: { content?: string | null }; finish_reason?: string | null }[];
+  title?: string;
+  detail?: string;
+  status?: number;
 };
 
-async function askGemini(req: ChatRequest, env: Cloudflare.Env): Promise<{ text: string } | { error: string; status: number }> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`;
+// NIM wants alternating user/assistant turns. A failed reply can leave two user turns in a row
+// (the app drops error notices from history), so merge neighbours with the same role.
+function toNimMessages(messages: IncomingMessage[]) {
+  const out: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of messages) {
+    const role = m.role === 'user' ? 'user' : 'assistant';
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content += `\n\n${m.text}`;
+    else out.push({ role, content: m.text });
+  }
+  return out;
+}
+
+// Reasoning models may prepend their thinking; the app only shows the answer.
+const stripThinking = (text: string) => text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+
+async function askModel(req: ChatRequest, env: Cloudflare.Env): Promise<{ text: string } | { error: string; status: number }> {
   const body = {
-    systemInstruction: { parts: [{ text: systemInstruction(req.lang ?? 'en', req.services ?? []) }] },
-    contents: req.messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] })),
-    generationConfig: { maxOutputTokens: 1024 },
+    model: env.NIM_MODEL,
+    messages: [
+      { role: 'system', content: systemPrompt(req.lang ?? 'en', req.services ?? []) },
+      ...toNimMessages(req.messages),
+    ],
+    max_tokens: 1024,
+    temperature: 0.4,
+    stream: false,
   };
 
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetch(NIM_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${env.NVIDIA_API_KEY}`,
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
   } catch (e) {
-    console.error('gemini request failed', e);
+    console.error('nim request failed', e);
     return { error: 'upstream_unreachable', status: 504 };
   }
 
-  const data = (await res.json().catch(() => ({}))) as GeminiResponse;
+  const data = (await res.json().catch(() => ({}))) as NimResponse;
   if (!res.ok) {
     // Log the upstream detail for us; the app only gets a code.
-    console.error('gemini error', res.status, data.error?.status, data.error?.message);
+    console.error('nim error', res.status, data.title, data.detail);
     return { error: res.status === 429 ? 'rate_limited' : 'upstream_error', status: res.status === 429 ? 429 : 502 };
   }
-  if (data.promptFeedback?.blockReason) return { error: 'blocked', status: 422 };
 
-  const candidate = data.candidates?.[0];
-  const text = (candidate?.content?.parts ?? [])
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text)
-    .join('')
-    .trim();
+  const choice = data.choices?.[0];
+  const text = stripThinking(choice?.message?.content ?? '');
   if (!text) {
-    console.error('gemini empty reply', candidate?.finishReason);
-    return { error: candidate?.finishReason === 'SAFETY' ? 'blocked' : 'empty_reply', status: 502 };
+    console.error('nim empty reply', choice?.finish_reason);
+    return { error: 'empty_reply', status: 502 };
   }
   return { text };
 }
@@ -135,15 +170,19 @@ export default {
     if (request.headers.get('Origin') && !cors['Access-Control-Allow-Origin']) {
       return json({ error: 'origin_not_allowed' }, 403, cors);
     }
-    if (!env.GEMINI_API_KEY) {
-      console.error('GEMINI_API_KEY is not set');
+    if (!env.NVIDIA_API_KEY) {
+      console.error('NVIDIA_API_KEY is not set');
       return json({ error: 'not_configured' }, 500, cors);
     }
 
     const req = parse(await request.json().catch(() => null));
     if (!req) return json({ error: 'bad_request' }, 400, cors);
 
-    const result = await askGemini(req, env);
+    if (!(await checkLimits(request, env))) {
+      return json({ error: 'rate_limited' }, 429, { ...cors, 'Retry-After': RETRY_AFTER_SECONDS });
+    }
+
+    const result = await askModel(req, env);
     return 'text' in result ? json({ text: result.text }, 200, cors) : json({ error: result.error }, result.status, cors);
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

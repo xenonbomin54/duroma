@@ -1,6 +1,6 @@
 import type { Lang } from '@/lib/i18n';
 
-// Client for the duroma agent Worker (worker/). The Worker holds the Gemini key;
+// Client for the duroma agent Worker (worker/). The Worker holds the NVIDIA API key;
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
 export const AGENT_URL = process.env.EXPO_PUBLIC_AGENT_URL?.replace(/\/+$/, '') ?? '';
 
@@ -27,7 +27,7 @@ function trim(history: AgentTurn[]) {
     if (total > MAX_TOTAL) break;
     kept.unshift(history[i]);
   }
-  // Gemini expects the conversation to open with the user.
+  // The model API expects the conversation to open with the user.
   while (kept.length > 0 && kept[0].role !== 'user') kept.shift();
   return kept;
 }

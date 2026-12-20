@@ -5,10 +5,18 @@
   "compatibility_date": "2026-12-19",
   "observability": { "enabled": true },
   "vars": {
-    // Gemini model the agent uses. Change it here, not in code.
-    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    // NVIDIA NIM model the agent uses (an id from https://integrate.api.nvidia.com/v1/models). Change it here, not in code.
+    "NIM_MODEL": "qwen/qwen4-35b-a3b",
     // Web origins allowed to call the Worker, comma separated. Native apps send no Origin and are always allowed.
     "ALLOWED_ORIGINS": "http://localhost:8081"
-  }
-  // GEMINI_API_KEY is a secret: `npx wrangler secret put GEMINI_API_KEY` (production) or .dev.vars (local).
+  },
+  // Approximate limits, counted per Cloudflare location (period must be 10 or 60 seconds).
+  // namespace_id must be unique within the Cloudflare account.
+  "ratelimits": [
+    // Per client IP: 10 chat requests a minute.
+    { "name": "CLIENT_LIMITER", "namespace_id": "4201", "simple": { "limit": 10, "period": 60 } },
+    // All clients together: 120 chat requests a minute, to cap model spend.
+    { "name": "GLOBAL_LIMITER", "namespace_id": "4202", "simple": { "limit": 120, "period": 60 } }
+  ]
+  // NVIDIA_API_KEY is a secret: `npx wrangler secret put NVIDIA_API_KEY` (production) or .dev.vars (local).
 }
