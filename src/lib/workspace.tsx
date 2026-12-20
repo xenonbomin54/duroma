@@ -1,16 +1,23 @@
-import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { disconnectGoogle, fetchConnections, fetchUsage, GoogleStatus, SearchUsage } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
+import { connectGoogle, GoogleResult } from '@/lib/google';
 import type { Strings } from '@/lib/i18n';
 
 // Agents and connected services, kept in a provider so toggles survive switching tabs.
 // Signed-in users keep their choices in the account (user_metadata.workspace).
-// "Connected" is the user's choice for now: no service is actually linked (OAuth) yet.
+// Gmail and Google Calendar are really linked (Google OAuth through the agent Worker): their state
+// comes from the Worker. The other services are still only the user's choice (no OAuth yet).
 // Agent names and service descriptions live in i18n, keyed by id.
 
 export type Agent = { id: keyof Strings['agents']; running: boolean };
 export type Service = { id: keyof Strings['connections']['details']; name: string; connected: boolean };
 
 const allAgents: Agent['id'][] = ['research', 'mail', 'schedule', 'review'];
+// Services backed by the Google connection.
+export const googleServices: Service['id'][] = ['gmail', 'calendar'];
+// Agents that need the Google connection to be set up on the Worker.
+const googleAgents: Agent['id'][] = ['mail', 'schedule'];
 const allServices: Pick<Service, 'id' | 'name'>[] = [
   { id: 'gmail', name: 'Gmail' },
   { id: 'calendar', name: 'Google Calendar' },
@@ -47,6 +54,19 @@ const toStored = (agents: Agent[], services: Service[]): Stored => ({
 type Workspace = {
   agents: Agent[];
   services: Service[];
+  // Today's web searches; null until known.
+  usage: SearchUsage | null;
+  setUsage: (u: SearchUsage) => void;
+  refreshUsage: () => void;
+  // Google account linked to the agent (null until known or without accounts).
+  google: GoogleStatus | null;
+  refreshConnections: () => Promise<void>;
+  disconnect: (id: string) => Promise<void>;
+  // Connects a service: Google's consent page for Gmail / Calendar, a plain switch for the rest.
+  // Resolves to the Google result, or null when there is nothing to report (or the page is leaving).
+  connect: (id: string) => Promise<GoogleResult | null>;
+  // Whether an agent works today; the rest show as "coming soon".
+  available: (id: Agent['id']) => boolean;
   toggleAgent: (id: string) => void;
   toggleService: (id: string) => void;
 };
@@ -58,6 +78,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState(() => build({}, demo));
   const userId = session?.user.id;
   const saved = useRef('');
+  const [usage, setUsage] = useState<SearchUsage | null>(null);
+  const refreshUsage = useCallback(() => {
+    fetchUsage().then((u) => u && setUsage(u));
+  }, []);
+  const [google, setGoogle] = useState<GoogleStatus | null>(null);
+  const refreshConnections = useCallback(async () => {
+    if (demo) return;
+    const g = await fetchConnections();
+    if (g) setGoogle(g);
+  }, [demo]);
 
   // Load the account's choices on sign-in; back to defaults on sign-out.
   useEffect(() => {
@@ -65,6 +95,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const next = build(stored, demo);
     saved.current = JSON.stringify(toStored(next.agents, next.services));
     setState(next);
+    setUsage(null);
+    setGoogle(null);
+    if (userId || demo) refreshUsage();
+    if (userId) refreshConnections();
     // Only on a change of user, not on every token refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, demo]);
@@ -87,8 +121,48 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const toggleService = (id: string) =>
     setState((s) => ({ ...s, services: s.services.map((x) => (x.id === id ? { ...x, connected: !x.connected } : x)) }));
 
+  // Google-backed services follow the real connection once the Worker reports it.
+  const linked = !!google?.available;
+  const services = linked
+    ? state.services.map((s) => (googleServices.includes(s.id) ? { ...s, connected: google!.connected } : s))
+    : state.services;
+
+  const disconnect = async (id: string) => {
+    if (linked && googleServices.includes(id as Service['id'])) {
+      await disconnectGoogle();
+      setGoogle((g) => (g ? { ...g, connected: false, email: null } : g));
+    } else toggleService(id);
+  };
+
+  const connect = async (id: string): Promise<GoogleResult | null> => {
+    if (!(linked && googleServices.includes(id as Service['id']))) {
+      toggleService(id);
+      return null;
+    }
+    const result = await connectGoogle();
+    if (result === 'connected') await refreshConnections();
+    return result;
+  };
+
+  const available = (id: Agent['id']) => id === 'research' || (googleAgents.includes(id) && linked);
+
   return (
-    <WorkspaceContext.Provider value={{ agents: state.agents, services: state.services, toggleAgent, toggleService }}>
+    <WorkspaceContext.Provider
+      value={{
+        agents: state.agents,
+        services,
+        usage,
+        setUsage,
+        refreshUsage,
+        google,
+        refreshConnections,
+        disconnect,
+        connect,
+        available,
+        toggleAgent,
+        toggleService,
+      }}
+    >
       {children}
     </WorkspaceContext.Provider>
   );

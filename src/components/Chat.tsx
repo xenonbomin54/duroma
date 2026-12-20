@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
 import { Linking, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
+import { ActionCard } from '@/components/ActionCard';
 import { Pill, ui } from '@/components/kit';
 import { useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
@@ -9,8 +10,8 @@ import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
-  const { current, thinking, send } = useChat();
-  const { services, toggleService } = useWorkspace();
+  const { current, thinking, send, decide } = useChat();
+  const { services, connect } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const messages = current?.messages ?? [];
 
@@ -71,12 +72,17 @@ export function Chat() {
                       label={service.connected ? t.chat.connectDone : t.chat.connectAction}
                       accessibilityLabel={t.chat.connectTitle(service.name)}
                       onPress={() => {
-                        if (!service.connected) toggleService(service.id);
+                        // Errors show in the Connections tab; here the card just stays as it is.
+                        if (!service.connected) connect(service.id).catch(() => {});
                       }}
                     />
                   </View>
                 );
               })}
+
+              {m.actions?.map((a) => (
+                <ActionCard key={a.id} action={a} onDecide={(approve) => decide(m.id, a.id, approve)} />
+              ))}
 
               {m.sources && m.sources.length > 0 && (
                 <View style={styles.sources}>

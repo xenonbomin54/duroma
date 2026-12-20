@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { divider, Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { timeAgo, useChat } from '@/lib/chat';
@@ -24,7 +24,12 @@ const clock = (ts: number) => {
 export function Dashboard() {
   const { t } = useT();
   const { profile } = useProfile();
-  const { agents, toggleAgent } = useWorkspace();
+  const { agents, toggleAgent, usage, refreshUsage, available: isAvailable, google } = useWorkspace();
+
+  // Fresh search count whenever the dashboard opens.
+  useEffect(() => {
+    refreshUsage();
+  }, [refreshUsage]);
   const { conversations, loaded } = useChat();
   const [selected, setSelected] = useState(DAYS - 1);
 
@@ -54,7 +59,7 @@ export function Dashboard() {
 
   const max = Math.max(1, ...week.map((d) => d.count));
   const total = week.reduce((sum, d) => sum + d.count, 0);
-  const activeCount = agents.filter((a) => a.running).length;
+  const activeCount = agents.filter((a) => a.running && isAvailable(a.id)).length;
   const stats = [
     { label: t.dashboard.tasksDone, value: loaded ? String(tasksDone) : '–' },
     { label: t.dashboard.searches, value: loaded ? String(searches) : '–' },
@@ -109,23 +114,35 @@ export function Dashboard() {
 
       <Section>{t.dashboard.agents}</Section>
       <View style={styles.list}>
-        {agents.map((a) => (
-          <View key={a.id} style={[ui.box, styles.agent]}>
-            <View style={[styles.dot, a.running ? styles.dotOn : styles.dotOff]} />
-            <View style={styles.agentText}>
-              <Text style={ui.strong}>{t.agents[a.id].name}</Text>
-              <Text style={ui.small} numberOfLines={1}>
-                {a.running ? t.agents[a.id].task : t.dashboard.paused}
-              </Text>
+        {agents.map((a) => {
+          const available = isAvailable(a.id);
+          const on = available && a.running;
+          let detail = t.agents[a.id].task;
+          if (available && !a.running) detail = a.id === 'research' ? t.dashboard.researchPaused : t.dashboard.paused;
+          else if (available && a.id !== 'research' && !google?.connected) detail = t.dashboard.needsGoogle;
+          else if (a.id === 'research' && usage) detail = t.dashboard.searchesToday(usage.used, usage.limit);
+          return (
+            <View key={a.id} style={[ui.box, styles.agent, !available && styles.agentSoon]}>
+              <View style={[styles.dot, on ? styles.dotOn : styles.dotOff]} />
+              <View style={styles.agentText}>
+                <Text style={ui.strong}>{t.agents[a.id].name}</Text>
+                <Text style={ui.small} numberOfLines={1}>
+                  {detail}
+                </Text>
+              </View>
+              {available ? (
+                <Pill
+                  on={a.running}
+                  label={a.running ? t.dashboard.running : t.dashboard.paused}
+                  accessibilityLabel={t.agents[a.id].name}
+                  onPress={() => toggleAgent(a.id)}
+                />
+              ) : (
+                <Text style={styles.soon}>{t.dashboard.soon}</Text>
+              )}
             </View>
-            <Pill
-              on={a.running}
-              label={a.running ? t.dashboard.running : t.dashboard.paused}
-              accessibilityLabel={t.agents[a.id].name}
-              onPress={() => toggleAgent(a.id)}
-            />
-          </View>
-        ))}
+          );
+        })}
       </View>
 
       <Section>{t.dashboard.recent}</Section>
@@ -232,6 +249,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingLeft: 16,
     paddingRight: 12,
+  },
+  agentSoon: {
+    borderColor: divider,
+  },
+  soon: {
+    ...font(12, 'regular', 14),
+    color: colors.caption,
+    paddingHorizontal: 4,
   },
   dot: {
     width: 10,

@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { AGENT_URL, AgentError, AgentSource, askAgent, ConnectRequest } from '@/lib/agent';
+import { AGENT_URL, AgentError, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
@@ -14,6 +14,8 @@ export type Message = {
   failed?: boolean;
   sources?: AgentSource[];
   connect?: ConnectRequest[];
+  // Emails / events the agent prepared; they only happen once the user approves the card.
+  actions?: PendingAction[];
   // When it was sent (ms since epoch).
   at: number;
 };
@@ -76,6 +78,7 @@ type MessageRow = {
   text: string;
   sources: AgentSource[] | null;
   connect: ConnectRequest[] | null;
+  actions?: PendingAction[] | null;
   failed: boolean;
   created_at: string;
 };
@@ -92,6 +95,7 @@ const fromRow = (c: ConversationRow): Conversation => ({
     failed: m.failed || undefined,
     sources: m.sources ?? undefined,
     connect: m.connect ?? undefined,
+    actions: m.actions ?? undefined,
     at: Date.parse(m.created_at),
   })),
 });
@@ -108,13 +112,15 @@ type Chat = {
   send: (text: string) => void;
   open: (id: string) => void;
   startNew: () => void;
+  // Approve (run) or cancel a card the agent prepared.
+  decide: (messageId: string, actionId: string, approve: boolean) => Promise<void>;
 };
 
 const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
-  const { services } = useWorkspace();
+  const { services, agents, setUsage } = useWorkspace();
   const { demo, session } = useAuth();
   const userId = session?.user.id ?? null;
   // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
@@ -141,7 +147,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     supabase
       .from('conversations')
-      .select('id, title, updated_at, messages(id, role, text, sources, connect, failed, created_at)')
+      .select('id, title, updated_at, messages(*)')
       .order('updated_at', { ascending: false })
       .order('created_at', { referencedTable: 'messages', ascending: true })
       .limit(LOAD_LIMIT)
@@ -203,6 +209,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             text: message.text,
             sources: message.sources ?? null,
             connect: message.connect ?? null,
+            // Only sent when there are actions, so chat keeps saving before the actions migration is run.
+            ...(message.actions ? { actions: message.actions } : {}),
             failed: !!message.failed,
             created_at: at,
           }),
@@ -253,17 +261,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }));
     const serviceList = services.map((s) => ({ id: s.id, name: s.name, connected: s.connected }));
 
-    askAgent(history, lang, serviceList)
-      .then((answer) =>
+    const on = (id: string) => agents.find((a) => a.id === id)?.running ?? true;
+    askAgent(history, lang, serviceList, { research: on('research'), mail: on('mail'), schedule: on('schedule') })
+      .then((answer) => {
+        if (answer.usage) setUsage(answer.usage);
         append(target, {
           id: nextId(),
           from: 'agent',
           text: answer.text,
           sources: answer.sources.length > 0 ? answer.sources : undefined,
           connect: answer.connect.length > 0 ? answer.connect : undefined,
+          actions: answer.actions.length > 0 ? answer.actions : undefined,
           at: Date.now(),
-        }),
-      )
+        });
+      })
       .catch((e) => {
         const code = e instanceof AgentError ? e.code : 'failed';
         append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true, at: Date.now() });
@@ -272,6 +283,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   const current = conversations.find((c) => c.id === currentId) ?? null;
+
+  // `base` is the message as the caller saw it; the update is applied to it for saving.
+  const setStatus = (base: Message, actionId: string, status: PendingAction['status']) => {
+    const actions = (base.actions ?? []).map((a) => (a.id === actionId ? { ...a, status } : a));
+    setConversations((list) =>
+      list.map((c) => ({
+        ...c,
+        messages: c.messages.map((m) =>
+          m.id === base.id && m.actions ? { ...m, actions: m.actions.map((a) => (a.id === actionId ? { ...a, status } : a)) } : m,
+        ),
+      })),
+    );
+    if (persist && supabase) save('message', supabase.from('messages').update({ actions }).eq('id', base.id));
+  };
+
+  const decide = async (messageId: string, actionId: string, approve: boolean) => {
+    const message = conversations.flatMap((c) => c.messages).find((m) => m.id === messageId);
+    const action = message?.actions?.find((a) => a.id === actionId);
+    if (!message || !action || (action.status && action.status !== 'pending' && action.status !== 'failed')) return;
+    if (!approve) return setStatus(message, actionId, 'cancelled');
+    try {
+      await runApproved(action);
+      setStatus(message, actionId, 'done');
+    } catch {
+      setStatus(message, actionId, 'failed');
+    }
+  };
 
   return (
     <ChatContext.Provider
@@ -283,6 +321,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         send,
         open: setCurrentId,
         startNew: () => setCurrentId(null),
+        decide,
       }}
     >
       {children}

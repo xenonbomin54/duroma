@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Redirect } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,7 +46,8 @@ type TabKey = (typeof tabs)[number]['key'];
 export default function Home() {
   const insets = useSafeAreaInsets();
   const { t } = useT();
-  const [tab, setTab] = useState<TabKey>('home');
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
   const [message, setMessage] = useState('');
   const { send, thinking } = useChat();
   const { ready, session, demo } = useAuth();

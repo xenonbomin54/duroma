@@ -27,7 +27,8 @@
     },
     "plugins": [
       "expo-router",
-      "expo-image"
+      "expo-image",
+      "expo-web-browser"
     ],
     "scheme": "duroma",
     "experiments": {

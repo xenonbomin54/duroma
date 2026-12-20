@@ -1,0 +1,118 @@
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pill, ui } from '@/components/kit';
+import type { PendingAction } from '@/lib/agent';
+import { useT } from '@/lib/i18n';
+import { colors, font } from '@/theme/type';
+
+// "2026-12-21T10:00" in the event's own time zone, shown as written: Mon 21 Dec, 10:00 – 11:00
+function when(start: string, end: string, lang: string) {
+  const d = (s: string) => new Date(s.slice(0, 16) + ':00');
+  const a = d(start);
+  const b = d(end);
+  const date = a.toLocaleDateString(lang, { weekday: 'short', month: 'short', day: 'numeric' });
+  const time = (x: Date) => x.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const sameDay = start.slice(0, 10) === end.slice(0, 10);
+  return sameDay ? `${date}, ${time(a)} – ${time(b)}` : `${date} ${time(a)} – ${b.toLocaleDateString(lang, { month: 'short', day: 'numeric' })} ${time(b)}`;
+}
+
+// An email or event the agent prepared. Nothing happens until the user taps the button.
+export function ActionCard({ action, onDecide }: { action: PendingAction; onDecide: (approve: boolean) => Promise<void> }) {
+  const { t, lang } = useT();
+  const [busy, setBusy] = useState(false);
+  const status = action.status ?? 'pending';
+  const open = status === 'pending' || status === 'failed';
+  const isMail = action.kind === 'send_email';
+  const c = t.chat.action;
+
+  const decide = async (approve: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onDecide(approve);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={[ui.box, styles.card]}>
+      <Text style={ui.small}>{isMail ? c.emailTitle : c.eventTitle}</Text>
+      {action.kind === 'send_email' ? (
+        <>
+          <Text style={styles.field}>
+            {c.to} {action.to.join(', ')}
+            {action.cc.length ? `\n${c.cc} ${action.cc.join(', ')}` : ''}
+          </Text>
+          <Text style={ui.strong}>{action.subject || c.noSubject}</Text>
+          <Text style={styles.body} numberOfLines={8}>
+            {action.body}
+          </Text>
+        </>
+      ) : (
+        <>
+          <Text style={ui.strong}>{action.title}</Text>
+          <Text style={styles.field}>{when(action.start, action.end, lang)}</Text>
+          {action.location ? <Text style={styles.field}>{action.location}</Text> : null}
+          {action.attendees.length ? (
+            <Text style={styles.field}>
+              {c.guests} {action.attendees.join(', ')}
+            </Text>
+          ) : null}
+        </>
+      )}
+
+      {status === 'failed' && <Text style={styles.error}>{c.failed}</Text>}
+      {open ? (
+        <View style={styles.buttons}>
+          <Pressable accessibilityRole="button" onPress={() => decide(false)} hitSlop={8} disabled={busy}>
+            <Text style={styles.cancel}>{c.cancel}</Text>
+          </Pressable>
+          <Pill
+            on
+            role="button"
+            label={busy ? c.working : isMail ? c.send : c.add}
+            onPress={() => decide(true)}
+          />
+        </View>
+      ) : (
+        <Text style={styles.done}>{status === 'done' ? (isMail ? c.sent : c.added) : c.cancelled}</Text>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 14,
+    gap: 6,
+  },
+  field: {
+    ...font(12, 'regular', 16),
+    color: colors.caption,
+  },
+  body: {
+    ...font(13, 'light', 19),
+    color: colors.black,
+  },
+  buttons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 6,
+  },
+  cancel: {
+    ...font(13, 'regular', 16),
+    color: colors.caption,
+  },
+  done: {
+    ...font(12, 'medium', 16),
+    color: colors.black,
+    marginTop: 4,
+  },
+  error: {
+    ...font(12, 'medium', 16),
+    color: colors.error,
+  },
+});

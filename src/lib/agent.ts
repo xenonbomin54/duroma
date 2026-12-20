@@ -23,7 +23,92 @@ export type AgentTurn = { role: 'user' | 'agent'; text: string };
 export type AgentService = { id: string; name: string; connected: boolean };
 export type AgentSource = { title: string; url: string };
 export type ConnectRequest = { service: string; reason: string };
-export type AgentReply = { text: string; sources: AgentSource[]; connect: ConnectRequest[] };
+export type SearchUsage = { used: number; limit: number };
+
+// Something the agent prepared that only happens after the user approves it in the app.
+export type SendEmail = { id: string; kind: 'send_email'; to: string[]; cc: string[]; subject: string; body: string };
+export type CreateEvent = {
+  id: string;
+  kind: 'create_event';
+  title: string;
+  start: string;
+  end: string;
+  timeZone: string;
+  attendees: string[];
+  location: string;
+  description: string;
+};
+export type PendingAction = (SendEmail | CreateEvent) & { status?: 'pending' | 'done' | 'cancelled' | 'failed' };
+
+export type AgentReply = {
+  text: string;
+  sources: AgentSource[];
+  connect: ConnectRequest[];
+  actions: PendingAction[];
+  usage?: SearchUsage;
+};
+export type GoogleStatus = { available: boolean; connected: boolean; email: string | null };
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const token = await accessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
+  const res = await fetch(`${AGENT_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+    body: JSON.stringify(body),
+  });
+  return { ok: res.ok, data: (await res.json().catch(() => ({}))) as T & { error?: string } };
+}
+
+export async function fetchConnections(): Promise<GoogleStatus | null> {
+  if (!AGENT_URL) return null;
+  try {
+    const res = await fetch(`${AGENT_URL}/connections`, { headers: await authHeaders() });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { google?: GoogleStatus };
+    return data.google ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// The Google consent page to open; it returns to `returnTo` with ?google=connected|cancelled|error.
+export async function googleConnectUrl(returnTo: string): Promise<string> {
+  const { ok, data } = await post<{ url?: string }>('/oauth/google/start', { returnTo });
+  if (!ok || !data.url) throw new AgentError('failed');
+  return data.url;
+}
+
+export async function disconnectGoogle(): Promise<void> {
+  const { ok } = await post('/connections/google/disconnect', {});
+  if (!ok) throw new AgentError('failed');
+}
+
+// Carries out an action the user approved.
+export async function runApproved(action: PendingAction): Promise<void> {
+  const { ok, data } = await post('/actions/run', { action });
+  if (!ok) throw new AgentError(data.error === 'rate_limited' ? 'rate_limited' : 'failed');
+}
+
+function parseUsage(v: unknown): SearchUsage | undefined {
+  const s = (v as { searches?: { used?: unknown; limit?: unknown } } | undefined)?.searches;
+  return s && typeof s.used === 'number' && typeof s.limit === 'number' ? { used: s.used, limit: s.limit } : undefined;
+}
+
+// Today's web searches for the signed-in user (or this device's IP in demo mode).
+export async function fetchUsage(): Promise<SearchUsage | undefined> {
+  if (!AGENT_URL) return undefined;
+  const token = await accessToken();
+  try {
+    const res = await fetch(`${AGENT_URL}/usage`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return res.ok ? parseUsage(await res.json()) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function trim(history: AgentTurn[]) {
   const kept: AgentTurn[] = [];
@@ -38,7 +123,13 @@ function trim(history: AgentTurn[]) {
   return kept;
 }
 
-export async function askAgent(history: AgentTurn[], lang: Lang, services: AgentService[]): Promise<AgentReply> {
+export async function askAgent(
+  history: AgentTurn[],
+  lang: Lang,
+  services: AgentService[],
+  agents: { research: boolean; mail: boolean; schedule: boolean },
+): Promise<AgentReply> {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // Signed-in users send their Supabase access token; the Worker checks it and counts limits per account.
   const token = await accessToken();
   const controller = new AbortController();
@@ -49,7 +140,7 @@ export async function askAgent(history: AgentTurn[], lang: Lang, services: Agent
     res = await fetch(`${AGENT_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages: trim(history), lang, services }),
+      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone }),
       signal: controller.signal,
     });
   } catch {
@@ -58,12 +149,14 @@ export async function askAgent(history: AgentTurn[], lang: Lang, services: Agent
     clearTimeout(timer);
   }
 
-  const data = (await res.json().catch(() => ({}))) as Partial<AgentReply> & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as Partial<Omit<AgentReply, 'usage'>> & { error?: string; usage?: unknown };
   if (res.ok && data.text) {
     return {
       text: data.text,
       sources: Array.isArray(data.sources) ? data.sources.filter((s) => /^https?:\/\//.test(s?.url ?? '')) : [],
       connect: Array.isArray(data.connect) ? data.connect : [],
+      actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ ...a, status: 'pending' as const })) : [],
+      usage: parseUsage(data.usage),
     };
   }
   if (data.error === 'rate_limited') throw new AgentError('rate_limited');

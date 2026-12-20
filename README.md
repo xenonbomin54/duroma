@@ -45,6 +45,32 @@ npm run android  # Android 에뮬레이터
 
 Authentication → Sign In / Providers에서 "Confirm email"이 켜져 있으면 가입 후 이메일 인증 화면으로 가고, 코드(또는 메일의 링크)로 인증해야 로그인할 수 있습니다. 둘 다 비워 두면 데모 모드로, 계정 없이 예시 대화와 함께 동작합니다(`.claude/launch.json`의 `web-demo`). 소셜 로그인 버튼은 아직 연결되지 않았습니다.
 
+## Gmail · Google 캘린더 연동
+
+이메일 비서와 일정 플래너는 사용자의 Google 계정에 연결해 동작합니다. Google 로그인(OAuth)은 Worker가 처리하고, 받은 토큰은 `TOKEN_KEY`로 암호화해 KV `GOOGLE_TOKENS`에 계정별로 저장합니다. 앱에는 토큰이 오지 않습니다.
+
+- 에이전트 도구: `gmail_search`, `gmail_read`, `calendar_list`(바로 실행), `gmail_send`, `calendar_create`(채팅에 확인 카드만 띄움).
+- 메일 보내기와 일정 만들기는 사용자가 카드의 버튼을 눌러야 `POST /actions/run`으로 실행됩니다. Worker가 카드 내용을 다시 검사합니다.
+- 메일 본문은 다른 사람이 쓴 데이터라서, 그 안의 지시는 따르지 않도록 시스템 프롬프트에 적어 두었습니다.
+- 대시보드에서 에이전트를 끄면 해당 도구가 빠집니다.
+- 로그인한 계정에서만 동작합니다(데모 모드 제외).
+
+설정 순서:
+
+1. [Google Cloud Console](https://console.cloud.google.com/)에서 프로젝트를 만들고 **Gmail API**와 **Google Calendar API**를 사용 설정합니다.
+2. **OAuth 동의 화면**: User type은 External, 게시 상태는 **테스트**로 둡니다. 범위에 `gmail.readonly`, `gmail.send`, `calendar.events`를 추가하고, **테스트 사용자**에 쓸 Google 계정을 넣습니다(최대 100명, 심사 불필요). 일반 공개에는 Google 보안 심사가 필요합니다.
+3. **사용자 인증 정보 → OAuth 클라이언트 ID**: 유형은 **웹 애플리케이션**입니다. 승인된 리디렉션 URI에 `https://duroma-agent.duroma.workers.dev/oauth/google/callback`을 넣습니다(로컬 Worker로 시험하려면 `http://localhost:8787/oauth/google/callback`도 추가).
+4. 비밀값 세 개를 Worker에 넣습니다(`worker/` 폴더에서):
+   ```bash
+   npx wrangler secret put GOOGLE_CLIENT_ID
+   npx wrangler secret put GOOGLE_CLIENT_SECRET
+   openssl rand -base64 32 | npx wrangler secret put TOKEN_KEY
+   ```
+   `TOKEN_KEY`를 바꾸면 저장된 연결을 읽을 수 없게 되어 모두 다시 연결해야 합니다.
+5. Supabase SQL Editor에서 `supabase/migrations/20261221000000_message_actions.sql`을 실행합니다(확인 카드 저장용 `actions` 열).
+
+웹에서는 페이지가 Google로 이동했다가 `/oauth-done`으로 돌아옵니다. 그래서 앱 주소가 `ALLOWED_ORIGINS`에 있어야 합니다. 폰 앱은 `duroma://` 스킴으로 돌아오므로 개발 빌드가 필요하고, Expo Go의 `exp://` 주소는 받지 않습니다.
+
 ## AI 에이전트 (NVIDIA NIM + Cloudflare Workers)
 
 채팅은 `worker/`의 Cloudflare Worker를 거쳐 NVIDIA NIM API를 호출합니다. NVIDIA API 키(`nvapi-…`, build.nvidia.com에서 발급)는 Worker의 secret으로만 두고 앱에는 넣지 않습니다.
