@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# agent worker URL (EXPO_PUBLIC_AGENT_URL)
+.env

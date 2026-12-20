@@ -69,6 +69,13 @@ const en = {
     send: 'Send',
     working: 'Working on it…',
     workingLabel: 'Agent is working',
+    errors: {
+      network: 'I can’t reach the agent server. Check your connection and try again.',
+      timeout: 'The agent took too long to answer. Please try again.',
+      rate_limited: 'Too many requests right now. Wait a moment and try again.',
+      blocked: 'I can’t help with that request.',
+      failed: 'Something went wrong on the agent server. Please try again.',
+    },
   },
   replies: {
     mail: 'I checked your inbox. 2 messages look urgent; want me to draft replies?',
@@ -249,6 +256,13 @@ const ko: Strings = {
     send: '보내기',
     working: '작업 중…',
     workingLabel: '에이전트가 작업 중입니다',
+    errors: {
+      network: '에이전트 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
+      timeout: '응답이 너무 오래 걸려요. 다시 시도해 주세요.',
+      rate_limited: '지금 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.',
+      blocked: '그 요청은 도와드릴 수 없어요.',
+      failed: '에이전트 서버에 문제가 생겼어요. 다시 시도해 주세요.',
+    },
   },
   replies: {
     mail: '받은 메일함을 확인했어요. 급해 보이는 메일이 2개 있는데, 답장 초안을 써드릴까요?',

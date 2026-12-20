@@ -1,7 +1,10 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { AGENT_URL, AgentError, askAgent } from '@/lib/agent';
 import { Strings, useT } from '@/lib/i18n';
+import { useWorkspace } from '@/lib/workspace';
 
-export type Message = { id: string; from: 'me' | 'agent'; text: string };
+// `failed` marks a reply that is an error notice, not something the agent said.
+export type Message = { id: string; from: 'me' | 'agent'; text: string; failed?: boolean };
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[] };
 
 const minute = 60 * 1000;
@@ -38,8 +41,8 @@ function seed(t: Strings): Conversation[] {
   }));
 }
 
-// Placeholder agent until a model backend is wired in.
-function reply(text: string, t: Strings) {
+// Canned replies, used when no agent Worker is configured (EXPO_PUBLIC_AGENT_URL unset).
+function cannedReply(text: string, t: Strings) {
   const s = text.toLowerCase();
   if (/mail|inbox|email|메일/.test(s)) return t.replies.mail;
   if (/calendar|meeting|schedule|일정|회의|미팅/.test(s)) return t.replies.calendar;
@@ -59,7 +62,8 @@ type Chat = {
 const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const { t } = useT();
+  const { t, lang } = useT();
+  const { services } = useWorkspace();
   const [conversations, setConversations] = useState(() => seed(t));
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
@@ -104,12 +108,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
     const target = id;
     append(target, { id: nextId(), from: 'me', text });
-
     setThinking(true);
-    timer.current = setTimeout(() => {
-      append(target, { id: nextId(), from: 'agent', text: reply(text, t) });
-      setThinking(false);
-    }, 900);
+
+    if (!AGENT_URL) {
+      timer.current = setTimeout(() => {
+        append(target, { id: nextId(), from: 'agent', text: cannedReply(text, t) });
+        setThinking(false);
+      }, 900);
+      return;
+    }
+
+    const earlier = conversations.find((c) => c.id === target)?.messages ?? [];
+    const history = [...earlier.filter((m) => !m.failed), { from: 'me' as const, text }].map((m) => ({
+      role: m.from === 'me' ? ('user' as const) : ('agent' as const),
+      text: m.text,
+    }));
+    const connected = services.filter((s) => s.connected).map((s) => s.name);
+
+    askAgent(history, lang, connected)
+      .then((answer) => append(target, { id: nextId(), from: 'agent', text: answer }))
+      .catch((e) => {
+        const code = e instanceof AgentError ? e.code : 'failed';
+        append(target, { id: nextId(), from: 'agent', text: t.chat.errors[code], failed: true });
+      })
+      .finally(() => setThinking(false));
   };
 
   const current = conversations.find((c) => c.id === currentId) ?? null;

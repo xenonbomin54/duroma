@@ -50,7 +50,7 @@ export function Chat() {
         ) : (
           <View key={m.id} style={styles.theirs}>
             <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatar} />
-            <Text style={styles.theirsText}>{m.text}</Text>
+            <Text style={[styles.theirsText, m.failed && styles.failed]}>{m.text}</Text>
           </View>
         ),
       )}
@@ -137,6 +137,9 @@ const styles = StyleSheet.create({
     ...font(14, 'light', 21),
     color: colors.black,
     flexShrink: 1,
+  },
+  failed: {
+    color: colors.caption,
   },
   thinking: {
     ...font(14, 'light', 21),

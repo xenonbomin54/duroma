@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "duroma-agent",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "observability": { "enabled": true },
+  "vars": {
+    // Gemini model the agent uses. Change it here, not in code.
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    // Web origins allowed to call the Worker, comma separated. Native apps send no Origin and are always allowed.
+    "ALLOWED_ORIGINS": "http://localhost:8081"
+  }
+  // GEMINI_API_KEY is a secret: `npx wrangler secret put GEMINI_API_KEY` (production) or .dev.vars (local).
+}
