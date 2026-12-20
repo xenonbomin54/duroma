@@ -24,7 +24,7 @@ npm run android  # Android 에뮬레이터
 | `/onboarding/nickname` | 닉네임 |
 | `/onboarding/photo` | 프로필 사진 |
 | `/onboarding/purpose` | 사용 목적 |
-| `/home` | 홈 |
+| `/home` | 홈 (하단 탭: 채팅, Dashboard, History, Connections, Profile) |
 
 ## 구조
 

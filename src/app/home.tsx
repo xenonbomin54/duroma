@@ -2,6 +2,12 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Chat } from '@/components/Chat';
+import { Connections } from '@/components/Connections';
+import { Dashboard } from '@/components/Dashboard';
+import { History } from '@/components/History';
+import { Profile } from '@/components/Profile';
+import { useChat } from '@/lib/chat';
 import { colors, font } from '@/theme/type';
 
 const tabs = [
@@ -43,6 +49,13 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<TabKey>('home');
   const [message, setMessage] = useState('');
+  const { send, thinking } = useChat();
+
+  const submit = () => {
+    if (!message.trim() || thinking) return;
+    send(message);
+    setMessage('');
+  };
 
   return (
     <View style={styles.screen}>
@@ -54,7 +67,13 @@ export default function Home() {
           </Pressable>
         </View>
 
-        <View style={styles.body} />
+        <View style={styles.body}>
+          {tab === 'home' && <Chat />}
+          {tab === 'dashboard' && <Dashboard />}
+          {tab === 'history' && <History onOpen={() => setTab('home')} />}
+          {tab === 'connect' && <Connections />}
+          {tab === 'profile' && <Profile />}
+        </View>
 
         {tab === 'home' && (
           <View style={styles.composer}>
@@ -67,14 +86,18 @@ export default function Home() {
                 onChangeText={setMessage}
                 style={styles.input}
                 returnKeyType="send"
-                onSubmitEditing={() => setMessage('')}
+                onSubmitEditing={submit}
+                accessibilityLabel="Message"
+                placeholder="Ask duroma anything"
+                placeholderTextColor={colors.placeholder}
               />
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send"
-              onPress={() => setMessage('')}
-              style={styles.send}
+              onPress={submit}
+              disabled={thinking}
+              style={({ pressed }) => [styles.send, (pressed || thinking) && { opacity: 0.85 }]}
             >
               <Image source={require('../../assets/icons/send.svg')} style={styles.sendIcon} />
             </Pressable>
