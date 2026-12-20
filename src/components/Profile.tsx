@@ -1,23 +1,33 @@
 import { Image } from 'expo-image';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
 import { useAuth } from '@/lib/auth';
 import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
+import { useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
 const purposes: Purpose[] = ['personal', 'education', 'work', 'creative'];
 
 export function Profile() {
-  const { t, lang, setLang } = useT();
+  const { t, lang } = useT();
   const { profile, update } = useProfile();
   const { signOut } = useAuth();
   const [notifications, setNotifications] = useState(true);
   const [memory, setMemory] = useState(true);
+  const { usage, refreshUsage } = useWorkspace();
+  useEffect(() => {
+    refreshUsage();
+  }, [refreshUsage]);
+  // Search allowances reset at midnight UTC; show when that is here.
+  const reset = new Date();
+  reset.setUTCHours(24, 0, 0, 0);
+  const resetAt = reset.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hour12: false });
 
   const { month, day, year } = profile.birthday;
   const birthday = month && day && year ? `${month.padStart(2, '0')}.${day.padStart(2, '0')}.${year}` : t.profile.notSet;
@@ -30,7 +40,11 @@ export function Profile() {
       aspect: [1, 1],
       quality: 0.8,
     });
-    if (!result.canceled) update({ photoUri: result.assets[0].uri });
+    if (result.canceled) return;
+    // Shrunk to a small JPEG kept as a data URI, so it can be stored and survives a restart.
+    const image = await ImageManipulator.manipulate(result.assets[0].uri).resize({ width: 256 }).renderAsync();
+    const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.75, base64: true });
+    update({ photoUri: saved.base64 ? `data:image/jpeg;base64,${saved.base64}` : saved.uri });
   };
 
   return (
@@ -78,6 +92,23 @@ export function Profile() {
         </Pressable>
       </Group>
 
+      <Section>{t.plan.title}</Section>
+      <View style={[ui.box, styles.plan]}>
+        <View style={styles.planHead}>
+          <Text style={ui.strong}>{t.plan.free}</Text>
+          <Text style={ui.small}>{t.plan.resets(resetAt)}</Text>
+        </View>
+        <Meter label={t.plan.searches} used={usage?.used ?? null} limit={usage?.limit ?? null} />
+        <View style={styles.planRow}>
+          <Text style={ui.body}>{t.plan.messages}</Text>
+          <Text style={styles.value}>{t.plan.messagesLimit}</Text>
+        </View>
+        <View style={styles.planRow}>
+          <Text style={ui.body}>{t.plan.agents}</Text>
+          <Text style={styles.value}>{t.plan.agentsLimit}</Text>
+        </View>
+      </View>
+
       <Section>{t.profile.preferences}</Section>
       <Group>
         <View style={styles.row}>
@@ -101,7 +132,7 @@ export function Profile() {
         <Pressable
           accessibilityRole="button"
           accessibilityHint={t.profile.nextOption}
-          onPress={() => setLang(lang === 'en' ? 'ko' : 'en')}
+          onPress={() => router.push('/language')}
           style={({ pressed }) => [styles.row, pressed && ui.pressed]}
         >
           <Text style={ui.body}>{t.profile.language}</Text>
@@ -125,7 +156,64 @@ export function Profile() {
   );
 }
 
+// "Web searches today 3 / 10" with a bar. Black fill on a light track, like the dashboard chart.
+function Meter({ label, used, limit }: { label: string; used: number | null; limit: number | null }) {
+  const { t } = useT();
+  const share = used !== null && limit ? Math.min(1, used / limit) : 0;
+  const full = used !== null && limit !== null && used >= limit;
+  return (
+    <View style={styles.meter}>
+      <View style={styles.planRow}>
+        <Text style={ui.body}>{label}</Text>
+        <Text style={[styles.value, full && styles.full]}>{used === null || limit === null ? '–' : `${used} / ${limit}`}</Text>
+      </View>
+      <View
+        style={styles.track}
+        accessibilityRole="progressbar"
+        accessibilityValue={{ min: 0, max: limit ?? 0, now: used ?? 0 }}
+      >
+        <View style={[styles.fill, { width: `${share * 100}%` }, full && styles.fillFull]} />
+      </View>
+      {full ? <Text style={[ui.small, styles.full]}>{t.plan.searchesFull}</Text> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  plan: {
+    padding: 16,
+    gap: 14,
+  },
+  planHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+  },
+  planRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  meter: {
+    gap: 8,
+  },
+  track: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#E3E3E3',
+    overflow: 'hidden',
+  },
+  fill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: colors.black,
+  },
+  fillFull: {
+    backgroundColor: colors.error,
+  },
+  full: {
+    color: colors.error,
+  },
   identity: {
     alignItems: 'center',
     marginTop: 20,

@@ -285,13 +285,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const current = conversations.find((c) => c.id === currentId) ?? null;
 
   // `base` is the message as the caller saw it; the update is applied to it for saving.
-  const setStatus = (base: Message, actionId: string, status: PendingAction['status']) => {
-    const actions = (base.actions ?? []).map((a) => (a.id === actionId ? { ...a, status } : a));
+  const setStatus = (base: Message, actionId: string, status: PendingAction['status'], link?: string) => {
+    const change = (a: PendingAction) => (a.id === actionId ? { ...a, status, ...(link ? { link } : {}) } : a);
+    const actions = (base.actions ?? []).map(change);
     setConversations((list) =>
       list.map((c) => ({
         ...c,
         messages: c.messages.map((m) =>
-          m.id === base.id && m.actions ? { ...m, actions: m.actions.map((a) => (a.id === actionId ? { ...a, status } : a)) } : m,
+          m.id === base.id && m.actions ? { ...m, actions: m.actions.map(change) } : m,
         ),
       })),
     );
@@ -304,8 +305,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!message || !action || (action.status && action.status !== 'pending' && action.status !== 'failed')) return;
     if (!approve) return setStatus(message, actionId, 'cancelled');
     try {
-      await runApproved(action);
-      setStatus(message, actionId, 'done');
+      const { link } = await runApproved(action);
+      setStatus(message, actionId, 'done', link);
     } catch {
       setStatus(message, actionId, 'failed');
     }

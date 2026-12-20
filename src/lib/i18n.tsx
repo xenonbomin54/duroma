@@ -1,4 +1,5 @@
-import { createContext, ReactNode, useContext, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
 
 export type Lang = 'en' | 'ko';
 
@@ -7,6 +8,30 @@ const en = {
     next: 'Next',
     back: 'Back',
     menu: 'Menu',
+  },
+  language: {
+    title: 'Language',
+    caption: 'Menus and the agent’s answers use this language.',
+    names: { ko: 'Korean', en: 'English' },
+  },
+  plan: {
+    title: 'Plan',
+    free: 'Free plan',
+    resets: (time: string) => `Resets daily at ${time}`,
+    searches: 'Web searches today',
+    searchesFull: 'Used up for today. Answers come without web search until the reset.',
+    messages: 'Messages',
+    messagesLimit: '10 per minute',
+    agents: 'Agents',
+    agentsLimit: 'Research, Email, Schedule',
+  },
+  menu: {
+    newChat: 'New chat',
+    history: 'Chat history',
+    usage: 'Free plan usage',
+    connections: 'Connections',
+    language: 'Language',
+    close: 'Close menu',
   },
   welcome: {
     title: 'Welcome',
@@ -103,6 +128,10 @@ const en = {
     action: {
       emailTitle: 'Email ready to send',
       eventTitle: 'Event ready to add',
+      docTitle: 'New Google Doc',
+      save: 'Save to Drive',
+      saved: 'Saved to your Drive',
+      open: 'Open',
       to: 'To',
       cc: 'Cc',
       guests: 'Guests',
@@ -192,23 +221,24 @@ const en = {
   },
   connections: {
     title: 'Connections',
-    caption: (on: number, total: number) => `${on} of ${total} services connected to your agents`,
+    caption: (on: number, total: number) => `${on} of ${total} connected`,
     connected: 'Connected',
     available: 'Available',
     connect: 'Connect',
     working: 'Wait…',
-    googleNote: 'Gmail and Google Calendar connect together with one Google sign-in.',
+    googleNote: 'Google services connect and disconnect together.',
     result: {
-      connected: 'Google is connected. Your agents can now read your mail and calendar.',
+      connected: 'Google is connected. Your agents can now use the services you allowed.',
       cancelled: 'Google sign-in was cancelled.',
-      scopes: 'Allow every permission on Google’s screen, or the agents can’t read your mail and calendar.',
+      scopes: 'No permission was allowed on Google’s screen. Tick the services you want and try again.',
       error: 'Google couldn’t be connected. Please try again.',
       failed: 'That didn’t work. Check your connection and try again.',
     },
     details: {
       gmail: 'Read and draft emails',
       calendar: 'See and plan events',
-      drive: 'Search your files',
+      drive: 'Search and read your files',
+      contacts: 'Find people’s email addresses',
       slack: 'Read channels and send messages',
       notion: 'Read and write pages',
       github: 'Review pull requests',
@@ -254,6 +284,30 @@ const ko: Strings = {
     next: '다음',
     back: '뒤로',
     menu: '메뉴',
+  },
+  language: {
+    title: '언어',
+    caption: '메뉴와 에이전트 답변에 쓰는 언어예요.',
+    names: { ko: '한국어', en: '영어' },
+  },
+  plan: {
+    title: '요금제',
+    free: '무료 플랜',
+    resets: (time: string) => `매일 ${time}에 초기화`,
+    searches: '오늘 웹 검색',
+    searchesFull: '오늘 검색을 다 썼어요. 초기화 전까지는 검색 없이 답해요.',
+    messages: '메시지',
+    messagesLimit: '1분에 10개',
+    agents: '에이전트',
+    agentsLimit: '리서치, 이메일, 일정',
+  },
+  menu: {
+    newChat: '새 대화',
+    history: '대화 기록',
+    usage: '무료 플랜 사용량',
+    connections: '연동',
+    language: '언어',
+    close: '메뉴 닫기',
   },
   welcome: {
     title: '환영합니다',
@@ -348,6 +402,10 @@ const ko: Strings = {
     action: {
       emailTitle: '보낼 메일',
       eventTitle: '추가할 일정',
+      docTitle: '새 Google 문서',
+      save: '드라이브에 저장',
+      saved: '드라이브에 저장했어요',
+      open: '열기',
       to: '받는 사람',
       cc: '참조',
       guests: '참석자',
@@ -437,23 +495,24 @@ const ko: Strings = {
   },
   connections: {
     title: '연동',
-    caption: (on: number, total: number) => `서비스 ${total}개 중 ${on}개가 에이전트와 연결됨`,
+    caption: (on: number, total: number) => `${on}/${total}개 연결됨`,
     connected: '연결됨',
     available: '연결 가능',
     connect: '연결',
     working: '잠시만요…',
-    googleNote: 'Gmail과 Google 캘린더는 Google 로그인 한 번으로 함께 연결돼요.',
+    googleNote: 'Google 서비스는 한 번에 연결되고, 해제도 같이 돼요.',
     result: {
-      connected: 'Google이 연결됐어요. 이제 에이전트가 메일과 일정을 볼 수 있어요.',
+      connected: 'Google이 연결됐어요. 허용한 서비스를 이제 에이전트가 쓸 수 있어요.',
       cancelled: 'Google 로그인을 취소했어요.',
-      scopes: 'Google 화면에서 모든 권한을 허용해야 메일과 일정을 읽을 수 있어요.',
+      scopes: 'Google 화면에서 허용한 권한이 없어요. 쓸 서비스를 체크하고 다시 시도해 주세요.',
       error: 'Google을 연결하지 못했어요. 다시 시도해 주세요.',
       failed: '연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
     },
     details: {
       gmail: '메일 읽기 및 초안 작성',
       calendar: '일정 확인 및 계획',
-      drive: '파일 검색',
+      drive: '파일 검색 및 읽기',
+      contacts: '이메일 주소 찾기',
       slack: '채널 읽기 및 메시지 보내기',
       notion: '페이지 읽기 및 쓰기',
       github: 'PR 리뷰',
@@ -505,8 +564,20 @@ function deviceLang(): Lang {
 
 const LocaleContext = createContext<{ lang: Lang; t: Strings; setLang: (lang: Lang) => void } | null>(null);
 
+const LANG_KEY = 'duroma.lang';
+
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [lang, setLang] = useState<Lang>(deviceLang);
+  const [lang, setLangState] = useState<Lang>(deviceLang);
+  // The chosen language is kept on the device; until one is chosen, the device's language is used.
+  useEffect(() => {
+    AsyncStorage.getItem(LANG_KEY)
+      .then((v) => (v === 'en' || v === 'ko') && setLangState(v))
+      .catch(() => {});
+  }, []);
+  const setLang = (next: Lang) => {
+    setLangState(next);
+    AsyncStorage.setItem(LANG_KEY, next).catch(() => {});
+  };
   return <LocaleContext.Provider value={{ lang, t: strings[lang], setLang }}>{children}</LocaleContext.Provider>;
 }
 

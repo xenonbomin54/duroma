@@ -17,7 +17,8 @@ export class AgentError extends Error {
 const MAX_MESSAGES = 30;
 const MAX_TOTAL = 20000;
 // Up to three web searches plus four model calls; allow more than a plain model call.
-const TIMEOUT_MS = 90_000;
+// The Worker may make several model calls (up to 50 s each) for one answer.
+const TIMEOUT_MS = 150_000;
 
 export type AgentTurn = { role: 'user' | 'agent'; text: string };
 export type AgentService = { id: string; name: string; connected: boolean };
@@ -38,7 +39,12 @@ export type CreateEvent = {
   location: string;
   description: string;
 };
-export type PendingAction = (SendEmail | CreateEvent) & { status?: 'pending' | 'done' | 'cancelled' | 'failed' };
+export type CreateDoc = { id: string; kind: 'create_doc'; title: string; content: string };
+// `link`: where the result can be opened (a new Doc), once done.
+export type PendingAction = (SendEmail | CreateEvent | CreateDoc) & {
+  status?: 'pending' | 'done' | 'cancelled' | 'failed';
+  link?: string;
+};
 
 export type AgentReply = {
   text: string;
@@ -47,7 +53,8 @@ export type AgentReply = {
   actions: PendingAction[];
   usage?: SearchUsage;
 };
-export type GoogleStatus = { available: boolean; connected: boolean; email: string | null };
+// `services`: app service ids the granted Google permissions cover (gmail, calendar, drive, contacts).
+export type GoogleStatus = { available: boolean; connected: boolean; email: string | null; services?: string[] };
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await accessToken();
@@ -88,9 +95,10 @@ export async function disconnectGoogle(): Promise<void> {
 }
 
 // Carries out an action the user approved.
-export async function runApproved(action: PendingAction): Promise<void> {
-  const { ok, data } = await post('/actions/run', { action });
+export async function runApproved(action: PendingAction): Promise<{ link?: string }> {
+  const { ok, data } = await post<{ result?: { link?: string } }>('/actions/run', { action });
   if (!ok) throw new AgentError(data.error === 'rate_limited' ? 'rate_limited' : 'failed');
+  return { link: data.result?.link || undefined };
 }
 
 function parseUsage(v: unknown): SearchUsage | undefined {

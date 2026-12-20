@@ -1,6 +1,7 @@
 import { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { colors, font } from '@/theme/type';
+import { useChromeInsets } from '@/components/Chrome';
 
 // Shared pieces for the tab screens under /home, in the same style as the onboarding frames:
 // 1.5px black outlines, 13px corners, monochrome.
@@ -18,10 +19,11 @@ export function TabScreen({
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const chrome = useChromeInsets();
   return (
     <ScrollView
       style={ui.scroll}
-      contentContainerStyle={ui.content}
+      contentContainerStyle={[ui.content, { paddingTop: chrome.top + 28, paddingBottom: chrome.bottom + 32 }]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >

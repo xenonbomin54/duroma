@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chat } from '@/components/Chat';
+import { ChromeInsets, EdgeBlur } from '@/components/Chrome';
+import { Menu } from '@/components/Menu';
 import { Connections } from '@/components/Connections';
 import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
@@ -49,6 +51,7 @@ export default function Home() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTab] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
   const [message, setMessage] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
   const { send, thinking } = useChat();
   const { ready, session, demo } = useAuth();
 
@@ -61,22 +64,40 @@ export default function Home() {
 
   // With accounts on, home needs a signed-in user (e.g. after signing out or a session expiring).
   if (!demo && ready && !session) return <Redirect href="/welcome" />;
+
+  // Content scrolls under the header and the composer; only the tab bar is solid.
+  const headerTop = Math.max(39, insets.top);
+  const solidTop = headerTop + HEADER + HEADER_PAD;
+  const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP : 0 };
   return (
     <View style={styles.screen}>
       <View style={styles.column}>
-        <View style={[styles.header, { marginTop: Math.max(39, insets.top) }]}>
+        <ChromeInsets.Provider value={chrome}>
+          <View style={StyleSheet.absoluteFill}>
+            {tab === 'home' && <Chat />}
+            {tab === 'dashboard' && <Dashboard />}
+            {tab === 'history' && <History onOpen={() => setTab('home')} />}
+            {tab === 'connect' && <Connections />}
+            {tab === 'profile' && <Profile />}
+          </View>
+        </ChromeInsets.Provider>
+
+        {/* A solid white band behind the logo and menu, then blur fading out below it. */}
+        <View pointerEvents="none" style={[styles.headerBand, { height: solidTop }]} />
+        <EdgeBlur edge="top" offset={solidTop} height={24} />
+        <EdgeBlur edge="bottom" height={chrome.bottom + 36} />
+
+        <View style={[styles.header, { top: headerTop }]}>
           <Image source={require('../../assets/images/logo-small.svg')} style={styles.headerIcon} />
-          <Pressable accessibilityRole="button" accessibilityLabel={t.common.menu} hitSlop={8}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t.common.menu}
+            accessibilityState={{ expanded: menuOpen }}
+            onPress={() => setMenuOpen((v) => !v)}
+            hitSlop={8}
+          >
             <Image source={require('../../assets/icons/menu.svg')} style={styles.headerIcon} />
           </Pressable>
-        </View>
-
-        <View style={styles.body}>
-          {tab === 'home' && <Chat />}
-          {tab === 'dashboard' && <Dashboard />}
-          {tab === 'history' && <History onOpen={() => setTab('home')} />}
-          {tab === 'connect' && <Connections />}
-          {tab === 'profile' && <Profile />}
         </View>
 
         {tab === 'home' && (
@@ -107,6 +128,8 @@ export default function Home() {
             </Pressable>
           </View>
         )}
+
+        {menuOpen && <Menu top={headerTop + HEADER + 8} onClose={() => setMenuOpen(false)} onTab={(k) => setTab(k)} />}
       </View>
 
       <View style={[styles.tabBar, { paddingBottom: Math.max(29, insets.bottom) }]}>
@@ -117,7 +140,10 @@ export default function Home() {
               accessibilityRole="tab"
               accessibilityLabel={t.tabs[item.key]}
               accessibilityState={{ selected: tab === item.key }}
-              onPress={() => setTab(item.key)}
+              onPress={() => {
+                setMenuOpen(false);
+                setTab(item.key);
+              }}
               hitSlop={12}
             >
               <Image source={tab === item.key ? item.active : item.inactive} style={styles.tabIcon} />
@@ -128,6 +154,12 @@ export default function Home() {
     </View>
   );
 }
+
+// Sizes of the floating chrome.
+const HEADER = 30;
+const HEADER_PAD = 12;
+const COMPOSER = 52;
+const COMPOSER_GAP = 22;
 
 const styles = StyleSheet.create({
   screen: {
@@ -140,7 +172,17 @@ const styles = StyleSheet.create({
     maxWidth: 402,
     alignSelf: 'center',
   },
+  headerBand: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: colors.white,
+  },
   header: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingLeft: 29,
@@ -150,54 +192,52 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
   },
-  body: {
-    flex: 1,
-  },
   composer: {
+    position: 'absolute',
+    bottom: COMPOSER_GAP,
+    left: 22,
+    right: 22,
     flexDirection: 'row',
-    alignSelf: 'center',
-    width: 324,
-    marginBottom: 38,
   },
   field: {
-    width: 284,
-    height: 40,
+    flex: 1,
+    height: COMPOSER,
     borderWidth: 2,
     borderColor: colors.black,
-    borderTopLeftRadius: 20,
-    borderBottomLeftRadius: 20,
+    borderTopLeftRadius: COMPOSER / 2,
+    borderBottomLeftRadius: COMPOSER / 2,
     backgroundColor: colors.white,
     justifyContent: 'center',
   },
   plus: {
     position: 'absolute',
-    left: 14,
-    top: 11,
+    left: 18,
+    top: (COMPOSER - 4 - 15) / 2,
     zIndex: 1,
   },
   plusIcon: {
-    width: 13,
-    height: 13,
+    width: 15,
+    height: 15,
   },
   input: {
-    ...font(14, 'regular', 17),
+    ...font(16, 'regular', 20),
     height: '100%',
-    paddingLeft: 36,
-    paddingRight: 10,
+    paddingLeft: 44,
+    paddingRight: 12,
     color: colors.black,
   },
   send: {
-    width: 40,
-    height: 40,
+    width: COMPOSER,
+    height: COMPOSER,
     backgroundColor: colors.black,
-    borderTopRightRadius: 20,
-    borderBottomRightRadius: 20,
+    borderTopRightRadius: COMPOSER / 2,
+    borderBottomRightRadius: COMPOSER / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendIcon: {
-    width: 20,
-    height: 20,
+    width: 22,
+    height: 22,
   },
   tabBar: {
     backgroundColor: colors.white,

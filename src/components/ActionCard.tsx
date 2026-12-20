@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Pill, ui } from '@/components/kit';
 import type { PendingAction } from '@/lib/agent';
 import { useT } from '@/lib/i18n';
@@ -22,8 +22,10 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
   const [busy, setBusy] = useState(false);
   const status = action.status ?? 'pending';
   const open = status === 'pending' || status === 'failed';
-  const isMail = action.kind === 'send_email';
   const c = t.chat.action;
+  const title = action.kind === 'send_email' ? c.emailTitle : action.kind === 'create_doc' ? c.docTitle : c.eventTitle;
+  const approveLabel = action.kind === 'send_email' ? c.send : action.kind === 'create_doc' ? c.save : c.add;
+  const doneLabel = action.kind === 'send_email' ? c.sent : action.kind === 'create_doc' ? c.saved : c.added;
 
   const decide = async (approve: boolean) => {
     if (busy) return;
@@ -37,7 +39,7 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
 
   return (
     <View style={[ui.box, styles.card]}>
-      <Text style={ui.small}>{isMail ? c.emailTitle : c.eventTitle}</Text>
+      <Text style={ui.small}>{title}</Text>
       {action.kind === 'send_email' ? (
         <>
           <Text style={styles.field}>
@@ -47,6 +49,13 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
           <Text style={ui.strong}>{action.subject || c.noSubject}</Text>
           <Text style={styles.body} numberOfLines={8}>
             {action.body}
+          </Text>
+        </>
+      ) : action.kind === 'create_doc' ? (
+        <>
+          <Text style={ui.strong}>{action.title}</Text>
+          <Text style={styles.body} numberOfLines={8}>
+            {action.content}
           </Text>
         </>
       ) : (
@@ -71,12 +80,19 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
           <Pill
             on
             role="button"
-            label={busy ? c.working : isMail ? c.send : c.add}
+            label={busy ? c.working : approveLabel}
             onPress={() => decide(true)}
           />
         </View>
       ) : (
-        <Text style={styles.done}>{status === 'done' ? (isMail ? c.sent : c.added) : c.cancelled}</Text>
+        <View style={styles.doneRow}>
+          <Text style={styles.done}>{status === 'done' ? doneLabel : c.cancelled}</Text>
+          {status === 'done' && action.link ? (
+            <Pressable accessibilityRole="link" onPress={() => Linking.openURL(action.link!)} hitSlop={8}>
+              <Text style={styles.open}>{c.open}</Text>
+            </Pressable>
+          ) : null}
+        </View>
       )}
     </View>
   );
@@ -105,6 +121,17 @@ const styles = StyleSheet.create({
   cancel: {
     ...font(13, 'regular', 16),
     color: colors.caption,
+  },
+  doneRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  open: {
+    ...font(12, 'medium', 16),
+    color: colors.black,
+    textDecorationLine: 'underline',
+    marginTop: 4,
   },
   done: {
     ...font(12, 'medium', 16),

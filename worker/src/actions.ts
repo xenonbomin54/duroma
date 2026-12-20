@@ -2,7 +2,7 @@
 // PendingAction; the app shows it as a card, and POST /actions/run carries out what the user
 // approved (the card's content, checked again here), never what the model asked for on its own.
 
-import { calendarCreate, gmailSend, type GoogleClient } from './google';
+import { calendarCreate, driveCreateDoc, gmailSend, type GoogleClient } from './google';
 
 export type SendEmail = { id: string; kind: 'send_email'; to: string[]; cc: string[]; subject: string; body: string };
 export type CreateEvent = {
@@ -16,11 +16,15 @@ export type CreateEvent = {
   location: string;
   description: string;
 };
-export type PendingAction = SendEmail | CreateEvent;
+export type CreateDoc = { id: string; kind: 'create_doc'; title: string; content: string };
+export type PendingAction = SendEmail | CreateEvent | CreateDoc;
 
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 // Local date-time as the model writes it (2026-12-21T10:00 or with seconds / an offset).
 const DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
+
+// Google Calendar wants RFC 3339 with seconds: 2026-12-21T10:00 -> 2026-12-21T10:00:00
+const withSeconds = (dt: string) => dt.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?!:)/, '$1:00');
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const emails = (v: unknown) =>
@@ -55,8 +59,8 @@ export function toAction(kind: string, args: Record<string, unknown>, timeZone: 
   }
   if (kind === 'create_event') {
     const title = str(args.title, 200);
-    const start = str(args.start, 40);
-    const end = str(args.end, 40);
+    const start = withSeconds(str(args.start, 40));
+    const end = withSeconds(str(args.end, 40));
     if (!title) return 'Missing event title.';
     if (!DATETIME.test(start) || !DATETIME.test(end)) return 'start and end must be date-times like 2026-12-21T10:00.';
     if (Date.parse(end) <= Date.parse(start)) return 'The event must end after it starts.';
@@ -75,6 +79,12 @@ export function toAction(kind: string, args: Record<string, unknown>, timeZone: 
       description: str(args.description, 2000),
     };
   }
+  if (kind === 'create_doc') {
+    const title = str(args.title, 200);
+    const content = str(args.content, 50000);
+    if (!title || !content) return 'A document needs a title and content.';
+    return { id, kind, title, content };
+  }
   return 'Unknown action.';
 }
 
@@ -82,7 +92,7 @@ export function toAction(kind: string, args: Record<string, unknown>, timeZone: 
 export function parseApproved(body: unknown): PendingAction | null {
   if (!body || typeof body !== 'object') return null;
   const a = body as Record<string, unknown>;
-  const kind = a.kind === 'send_email' || a.kind === 'create_event' ? a.kind : null;
+  const kind = a.kind === 'send_email' || a.kind === 'create_event' || a.kind === 'create_doc' ? a.kind : null;
   if (!kind) return null;
   const checked = toAction(kind, a, validTimeZone(a.timeZone));
   return typeof checked === 'string' ? null : { ...checked, id: str(a.id, 64) || checked.id };
@@ -90,5 +100,6 @@ export function parseApproved(body: unknown): PendingAction | null {
 
 export async function run(g: GoogleClient, action: PendingAction) {
   if (action.kind === 'send_email') return gmailSend(g, action);
+  if (action.kind === 'create_doc') return driveCreateDoc(g, action);
   return calendarCreate(g, action);
 }

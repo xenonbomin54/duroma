@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
 import { Linking, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { ActionCard } from '@/components/ActionCard';
+import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
 import { useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
@@ -13,6 +14,7 @@ export function Chat() {
   const { current, thinking, send, decide } = useChat();
   const { services, connect } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
+  const chrome = useChromeInsets();
   const messages = current?.messages ?? [];
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export function Chat() {
 
   if (messages.length === 0) {
     return (
-      <View style={styles.empty}>
+      <View style={[styles.empty, { paddingTop: chrome.top, paddingBottom: chrome.bottom + 28 }]}>
         <Text style={styles.prompt}>{t.chat.prompt}</Text>
         <View style={styles.chips}>
           {t.chat.suggestions.map((s) => (
@@ -43,7 +45,7 @@ export function Chat() {
     <ScrollView
       ref={scroll}
       style={styles.scroll}
-      contentContainerStyle={styles.thread}
+      contentContainerStyle={[styles.thread, { paddingTop: chrome.top + 24, paddingBottom: chrome.bottom + 20 }]}
       showsVerticalScrollIndicator={false}
     >
       {messages.map((m) =>

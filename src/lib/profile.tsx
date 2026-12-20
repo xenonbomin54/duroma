@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 
@@ -43,8 +44,25 @@ function fromMetadata(meta: Record<string, unknown>): Partial<Profile> {
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const { session, saveProfile } = useAuth();
   const [profile, setProfile] = useState(initial);
-  const update = (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch }));
   const userId = session?.user.id;
+  // The photo stays on this device (keyed by account), not in the account: too big for its metadata.
+  const photoKey = `duroma.photo.${userId ?? 'local'}`;
+  const update = (patch: Partial<Profile>) => {
+    setProfile((p) => ({ ...p, ...patch }));
+    if ('photoUri' in patch) {
+      (patch.photoUri ? AsyncStorage.setItem(photoKey, patch.photoUri) : AsyncStorage.removeItem(photoKey)).catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    let live = true;
+    AsyncStorage.getItem(photoKey)
+      .then((uri) => live && setProfile((p) => ({ ...p, photoUri: uri })))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [photoKey]);
   // What the account already holds, so loading it doesn't trigger a save.
   const saved = useRef('');
 

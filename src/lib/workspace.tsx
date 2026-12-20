@@ -15,13 +15,14 @@ export type Service = { id: keyof Strings['connections']['details']; name: strin
 
 const allAgents: Agent['id'][] = ['research', 'mail', 'schedule', 'review'];
 // Services backed by the Google connection.
-export const googleServices: Service['id'][] = ['gmail', 'calendar'];
+export const googleServices: Service['id'][] = ['gmail', 'calendar', 'drive', 'contacts'];
 // Agents that need the Google connection to be set up on the Worker.
 const googleAgents: Agent['id'][] = ['mail', 'schedule'];
 const allServices: Pick<Service, 'id' | 'name'>[] = [
   { id: 'gmail', name: 'Gmail' },
   { id: 'calendar', name: 'Google Calendar' },
   { id: 'drive', name: 'Google Drive' },
+  { id: 'contacts', name: 'Google Contacts' },
   { id: 'slack', name: 'Slack' },
   { id: 'notion', name: 'Notion' },
   { id: 'github', name: 'GitHub' },
@@ -124,7 +125,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Google-backed services follow the real connection once the Worker reports it.
   const linked = !!google?.available;
   const services = linked
-    ? state.services.map((s) => (googleServices.includes(s.id) ? { ...s, connected: google!.connected } : s))
+    ? state.services.map((s) =>
+        googleServices.includes(s.id)
+          ? { ...s, connected: google!.connected && (google!.services ?? ['gmail', 'calendar']).includes(s.id) }
+          : s,
+      )
     : state.services;
 
   const disconnect = async (id: string) => {
