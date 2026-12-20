@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { StyleSheet, TextInput } from 'react-native';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
 export default function Nickname() {
+  const { t } = useT();
   const { profile, update } = useProfile();
   const [name, setName] = useState(profile.nickname);
 
@@ -19,8 +21,8 @@ export default function Nickname() {
     <Stage>
       <BackButton />
       <Logo />
-      <StepTitle>What should we call you?</StepTitle>
-      <Caption top={323}>You can change this anytime in settings</Caption>
+      <StepTitle>{t.onboarding.nicknameTitle}</StepTitle>
+      <Caption top={323}>{t.onboarding.changeLater}</Caption>
       <TextInput
         value={name}
         onChangeText={setName}

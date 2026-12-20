@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
+import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
 const progressImages = [
@@ -21,10 +22,11 @@ export function Logo({ top = 89 }: { top?: number }) {
 }
 
 export function BackButton({ left = 21 }: { left?: number }) {
+  const { t } = useT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Back"
+      accessibilityLabel={t.common.back}
       onPress={() => (router.canGoBack() ? router.back() : router.replace('/welcome'))}
       style={[styles.back, { left }]}
     >
@@ -34,10 +36,11 @@ export function BackButton({ left = 21 }: { left?: number }) {
 }
 
 export function NextButton({ onPress, disabled }: { onPress: () => void; disabled?: boolean }) {
+  const { t } = useT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Next"
+      accessibilityLabel={t.common.next}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [styles.next, pressed && styles.pressed]}

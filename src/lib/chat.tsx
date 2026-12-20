@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { Strings, useT } from '@/lib/i18n';
 
 export type Message = { id: string; from: 'me' | 'agent'; text: string };
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[] };
@@ -10,41 +11,40 @@ const day = 24 * hour;
 let seq = 0;
 const nextId = () => `m${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-function seed(): Conversation[] {
-  const now = Date.now();
-  const convo = (id: string, title: string, ago: number, pairs: [string, string][]): Conversation => ({
-    id,
-    title,
-    updatedAt: now - ago,
-    messages: pairs.flatMap(([me, agent], i) => [
-      { id: `${id}-${i}a`, from: 'me' as const, text: me },
-      { id: `${id}-${i}b`, from: 'agent' as const, text: agent },
-    ]),
-  });
+type SeedKey = keyof Strings['seed'];
+const seedAges: Record<SeedKey, number> = {
+  inbox: 25 * minute,
+  trip: 3 * hour,
+  pr: 1 * day + 2 * hour,
+  week: 3 * day,
+};
+const isSeed = (id: string): id is SeedKey => id in seedAges;
 
+// The opening exchange of a sample conversation, in the current language.
+function seedOpening(id: SeedKey, t: Strings): Message[] {
   return [
-    convo('inbox', 'Summarize my inbox', 25 * minute, [
-      ['Summarize my inbox from this morning', 'You have 14 new emails. 3 need a reply today: the design review, the invoice from Studio K, and a meeting change from Mina.'],
-    ]),
-    convo('trip', 'Plan a weekend in Busan', 3 * hour, [
-      ['Plan a weekend in Busan for two', 'Here is a 2-day plan: Saturday at Haeundae and Dongbaek Island, Sunday at Gamcheon Culture Village and Jagalchi Market.'],
-    ]),
-    convo('pr', 'Review the onboarding PR', 1 * day + 2 * hour, [
-      ['Review the onboarding pull request', 'I left 4 comments. The main one: the birthday step accepts dates in the future.'],
-    ]),
-    convo('week', 'What is on my calendar this week?', 3 * day, [
-      ['What is on my calendar this week?', 'You have 6 events. Thursday is the busiest, with three meetings back to back from 1 PM.'],
-    ]),
+    { id: `${id}-a`, from: 'me', text: t.seed[id].me },
+    { id: `${id}-b`, from: 'agent', text: t.seed[id].agent },
   ];
 }
 
+function seed(t: Strings): Conversation[] {
+  const now = Date.now();
+  return (Object.keys(seedAges) as SeedKey[]).map((id) => ({
+    id,
+    title: t.seed[id].title,
+    updatedAt: now - seedAges[id],
+    messages: seedOpening(id, t),
+  }));
+}
+
 // Placeholder agent until a model backend is wired in.
-function reply(text: string) {
-  const t = text.toLowerCase();
-  if (/mail|inbox|email/.test(t)) return 'I checked your inbox. 2 messages look urgent; want me to draft replies?';
-  if (/calendar|meeting|schedule/.test(t)) return 'Your next meeting is at 2 PM. I can move it or add prep notes.';
-  if (/summar/.test(t)) return 'Sure. Paste the text or a link and I will summarize it in a few lines.';
-  return 'Got it. I will work on that and let you know when it is done.';
+function reply(text: string, t: Strings) {
+  const s = text.toLowerCase();
+  if (/mail|inbox|email|메일/.test(s)) return t.replies.mail;
+  if (/calendar|meeting|schedule|일정|회의|미팅/.test(s)) return t.replies.calendar;
+  if (/summar|요약/.test(s)) return t.replies.summary;
+  return t.replies.fallback;
 }
 
 type Chat = {
@@ -59,7 +59,8 @@ type Chat = {
 const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [conversations, setConversations] = useState(seed);
+  const { t } = useT();
+  const [conversations, setConversations] = useState(() => seed(t));
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -67,6 +68,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
+
+  // Sample conversations follow the language setting; anything the user typed stays as is.
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    setConversations((list) =>
+      list.map((c) =>
+        isSeed(c.id) ? { ...c, title: t.seed[c.id].title, messages: [...seedOpening(c.id, t), ...c.messages.slice(2)] } : c,
+      ),
+    );
+  }, [t]);
 
   const append = (id: string, message: Message) =>
     setConversations((list) => {
@@ -92,7 +107,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     setThinking(true);
     timer.current = setTimeout(() => {
-      append(target, { id: nextId(), from: 'agent', text: reply(text) });
+      append(target, { id: nextId(), from: 'agent', text: reply(text, t) });
       setThinking(false);
     }, 900);
   };
@@ -121,10 +136,10 @@ export function useChat() {
   return ctx;
 }
 
-export function timeAgo(ts: number) {
+export function timeAgo(ts: number, t: Strings) {
   const diff = Date.now() - ts;
-  if (diff < minute) return 'now';
-  if (diff < hour) return `${Math.floor(diff / minute)}m`;
-  if (diff < day) return `${Math.floor(diff / hour)}h`;
-  return `${Math.floor(diff / day)}d`;
+  if (diff < minute) return t.time.now;
+  if (diff < hour) return t.time.minutes(Math.floor(diff / minute));
+  if (diff < day) return t.time.hours(Math.floor(diff / hour));
+  return t.time.days(Math.floor(diff / day));
 }

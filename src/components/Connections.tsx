@@ -1,9 +1,11 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { Pill, Section, TabScreen, ui } from '@/components/kit';
+import { useT } from '@/lib/i18n';
 import { Service, useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
 export function Connections() {
+  const { t } = useT();
   const { services, toggleService } = useWorkspace();
   const connected = services.filter((s) => s.connected);
   const available = services.filter((s) => !s.connected);
@@ -16,12 +18,12 @@ export function Connections() {
       <View style={styles.text}>
         <Text style={ui.strong}>{s.name}</Text>
         <Text style={ui.small} numberOfLines={1}>
-          {s.detail}
+          {t.connections.details[s.id]}
         </Text>
       </View>
       <Pill
         on={s.connected}
-        label={s.connected ? 'Connected' : 'Connect'}
+        label={s.connected ? t.connections.connected : t.connections.connect}
         accessibilityLabel={s.name}
         onPress={() => toggleService(s.id)}
       />
@@ -30,18 +32,18 @@ export function Connections() {
 
   return (
     <TabScreen
-      title="Connections"
-      caption={`${connected.length} of ${services.length} services connected to your agents`}
+      title={t.connections.title}
+      caption={t.connections.caption(connected.length, services.length)}
     >
       {connected.length > 0 && (
         <>
-          <Section>Connected</Section>
+          <Section>{t.connections.connected}</Section>
           <View style={styles.list}>{connected.map(row)}</View>
         </>
       )}
       {available.length > 0 && (
         <>
-          <Section>Available</Section>
+          <Section>{t.connections.available}</Section>
           <View style={styles.list}>{available.map(row)}</View>
         </>
       )}

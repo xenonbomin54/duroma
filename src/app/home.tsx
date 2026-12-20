@@ -8,36 +8,32 @@ import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
 import { Profile } from '@/components/Profile';
 import { useChat } from '@/lib/chat';
+import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
 const tabs = [
   {
     key: 'home',
-    label: 'Home',
     active: require('../../assets/icons/tab-home-active.svg'),
     inactive: require('../../assets/icons/tab-home-inactive.svg'),
   },
   {
     key: 'dashboard',
-    label: 'Dashboard',
     active: require('../../assets/icons/tab-dashboard-active.svg'),
     inactive: require('../../assets/icons/tab-dashboard-inactive.svg'),
   },
   {
     key: 'history',
-    label: 'History',
     active: require('../../assets/icons/tab-history-active.svg'),
     inactive: require('../../assets/icons/tab-history-inactive.svg'),
   },
   {
     key: 'connect',
-    label: 'Connections',
     active: require('../../assets/icons/tab-connect-active.svg'),
     inactive: require('../../assets/icons/tab-connect-inactive.svg'),
   },
   {
     key: 'profile',
-    label: 'Profile',
     active: require('../../assets/icons/tab-profile-active.svg'),
     inactive: require('../../assets/icons/tab-profile-inactive.svg'),
   },
@@ -47,6 +43,7 @@ type TabKey = (typeof tabs)[number]['key'];
 
 export default function Home() {
   const insets = useSafeAreaInsets();
+  const { t } = useT();
   const [tab, setTab] = useState<TabKey>('home');
   const [message, setMessage] = useState('');
   const { send, thinking } = useChat();
@@ -62,7 +59,7 @@ export default function Home() {
       <View style={styles.column}>
         <View style={[styles.header, { marginTop: Math.max(39, insets.top) }]}>
           <Image source={require('../../assets/images/logo-small.svg')} style={styles.headerIcon} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Menu" hitSlop={8}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t.common.menu} hitSlop={8}>
             <Image source={require('../../assets/icons/menu.svg')} style={styles.headerIcon} />
           </Pressable>
         </View>
@@ -78,7 +75,7 @@ export default function Home() {
         {tab === 'home' && (
           <View style={styles.composer}>
             <View style={styles.field}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Attach" hitSlop={10} style={styles.plus}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t.chat.attach} hitSlop={10} style={styles.plus}>
                 <Image source={require('../../assets/icons/plus.svg')} style={styles.plusIcon} />
               </Pressable>
               <TextInput
@@ -87,14 +84,14 @@ export default function Home() {
                 style={styles.input}
                 returnKeyType="send"
                 onSubmitEditing={submit}
-                accessibilityLabel="Message"
-                placeholder="Ask duroma anything"
+                accessibilityLabel={t.chat.message}
+                placeholder={t.chat.placeholder}
                 placeholderTextColor={colors.placeholder}
               />
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Send"
+              accessibilityLabel={t.chat.send}
               onPress={submit}
               disabled={thinking}
               style={({ pressed }) => [styles.send, (pressed || thinking) && { opacity: 0.85 }]}
@@ -107,16 +104,16 @@ export default function Home() {
 
       <View style={[styles.tabBar, { paddingBottom: Math.max(29, insets.bottom) }]}>
         <View style={styles.tabRow}>
-          {tabs.map((t) => (
+          {tabs.map((item) => (
             <Pressable
-              key={t.key}
+              key={item.key}
               accessibilityRole="tab"
-              accessibilityLabel={t.label}
-              accessibilityState={{ selected: tab === t.key }}
-              onPress={() => setTab(t.key)}
+              accessibilityLabel={t.tabs[item.key]}
+              accessibilityState={{ selected: tab === item.key }}
+              onPress={() => setTab(item.key)}
               hitSlop={12}
             >
-              <Image source={tab === t.key ? t.active : t.inactive} style={styles.tabIcon} />
+              <Image source={tab === item.key ? item.active : item.inactive} style={styles.tabIcon} />
             </Pressable>
           ))}
         </View>

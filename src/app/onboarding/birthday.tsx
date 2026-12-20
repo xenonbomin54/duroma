@@ -3,12 +3,14 @@ import { useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, TextInputInstance } from 'react-native';
 import { BackButton, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
 const onlyDigits = (s: string) => s.replace(/\D/g, '');
 
 export default function Birthday() {
+  const { t } = useT();
   const { profile, update } = useProfile();
   const [month, setMonth] = useState(profile.birthday.month);
   const [day, setDay] = useState(profile.birthday.day);
@@ -25,9 +27,9 @@ export default function Birthday() {
     <Stage>
       <BackButton />
       <Logo />
-      <StepTitle>How old are you?</StepTitle>
+      <StepTitle>{t.onboarding.birthdayTitle}</StepTitle>
       <Text style={styles.why} accessibilityRole="link">
-        Why do I need to enter my birth date?
+        {t.onboarding.birthdayWhy}
       </Text>
 
       <TextInput
@@ -37,7 +39,7 @@ export default function Birthday() {
           setMonth(m);
           if (m.length === 2) dayRef.current?.focus();
         }}
-        placeholder="MM"
+        placeholder={t.onboarding.month}
         placeholderTextColor={colors.fieldHint}
         keyboardType="number-pad"
         maxLength={2}
@@ -52,7 +54,7 @@ export default function Birthday() {
           setDay(d);
           if (d.length === 2) yearRef.current?.focus();
         }}
-        placeholder="DD"
+        placeholder={t.onboarding.day}
         placeholderTextColor={colors.fieldHint}
         keyboardType="number-pad"
         maxLength={2}
@@ -63,7 +65,7 @@ export default function Birthday() {
         ref={yearRef}
         value={year}
         onChangeText={(v) => setYear(onlyDigits(v).slice(0, 4))}
-        placeholder="YYYY"
+        placeholder={t.onboarding.year}
         placeholderTextColor={colors.fieldHint}
         keyboardType="number-pad"
         maxLength={4}

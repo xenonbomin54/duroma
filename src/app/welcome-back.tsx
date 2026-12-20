@@ -3,17 +3,19 @@ import { StyleSheet, View } from 'react-native';
 import { BlackButton, Logo, ScreenTitle, TextLink } from '@/components/parts';
 import { SocialRow } from '@/components/SocialRow';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 
 export default function WelcomeBack() {
+  const { t } = useT();
   return (
     <Stage>
       <Logo />
-      <ScreenTitle top={270}>Welcome back</ScreenTitle>
+      <ScreenTitle top={270}>{t.welcome.titleBack}</ScreenTitle>
       <View style={styles.body}>
         <SocialRow />
         <View style={styles.actions}>
-          <BlackButton label="Continue with email" onPress={() => router.push('/sign-in')} />
-          <TextLink label="I don’t have an account" onPress={() => router.push('/sign-up')} />
+          <BlackButton label={t.welcome.continueEmail} onPress={() => router.push('/sign-in')} />
+          <TextLink label={t.welcome.noAccount} onPress={() => router.push('/sign-up')} />
         </View>
       </View>
     </Stage>

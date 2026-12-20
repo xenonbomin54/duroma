@@ -5,24 +5,21 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
+import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
-const purposes: { value: Purpose; label: string }[] = [
-  { value: 'personal', label: 'Personal' },
-  { value: 'education', label: 'Education' },
-  { value: 'work', label: 'Work' },
-  { value: 'creative', label: 'Creative work' },
-];
+const purposes: Purpose[] = ['personal', 'education', 'work', 'creative'];
 
 export function Profile() {
+  const { t, lang, setLang } = useT();
   const { profile, update } = useProfile();
   const [notifications, setNotifications] = useState(true);
   const [memory, setMemory] = useState(true);
 
   const { month, day, year } = profile.birthday;
-  const birthday = month && day && year ? `${month.padStart(2, '0')}.${day.padStart(2, '0')}.${year}` : 'Not set';
-  const purposeIndex = Math.max(0, purposes.findIndex((p) => p.value === profile.purpose));
+  const birthday = month && day && year ? `${month.padStart(2, '0')}.${day.padStart(2, '0')}.${year}` : t.profile.notSet;
+  const purposeIndex = Math.max(0, purposes.indexOf(profile.purpose));
 
   const pickPhoto = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -35,9 +32,9 @@ export function Profile() {
   };
 
   return (
-    <TabScreen title="Profile">
+    <TabScreen title={t.profile.title}>
       <View style={styles.identity}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" onPress={pickPhoto}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t.profile.changePhoto} onPress={pickPhoto}>
           {profile.photoUri ? (
             <Image source={{ uri: profile.photoUri }} style={styles.photo} contentFit="cover" />
           ) : (
@@ -45,57 +42,75 @@ export function Profile() {
           )}
           <Image source={require('../../assets/icons/avatar-add.svg')} style={styles.add} pointerEvents="none" />
         </Pressable>
-        <Text style={styles.name}>{profile.nickname || 'duroma user'}</Text>
-        <Text style={ui.small}>{profile.email || 'No email added'}</Text>
+        <Text style={styles.name}>{profile.nickname || t.profile.defaultName}</Text>
+        <Text style={ui.small}>{profile.email || t.profile.noEmail}</Text>
       </View>
 
-      <Section>Account</Section>
+      <Section>{t.profile.account}</Section>
       <Group>
         <View style={styles.row}>
-          <Text style={ui.body}>Nickname</Text>
+          <Text style={ui.body}>{t.profile.nickname}</Text>
           <TextInput
             value={profile.nickname}
             onChangeText={(nickname) => update({ nickname })}
-            accessibilityLabel="Nickname"
+            accessibilityLabel={t.profile.nickname}
             style={styles.input}
             maxLength={24}
           />
         </View>
         <View style={styles.row}>
-          <Text style={ui.body}>Birthday</Text>
+          <Text style={ui.body}>{t.profile.birthday}</Text>
           <Text style={styles.value}>{birthday}</Text>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityHint="Switches to the next purpose"
-          onPress={() => update({ purpose: purposes[(purposeIndex + 1) % purposes.length].value })}
+          accessibilityHint={t.profile.nextOption}
+          onPress={() => update({ purpose: purposes[(purposeIndex + 1) % purposes.length] })}
           style={({ pressed }) => [styles.row, pressed && ui.pressed]}
         >
-          <Text style={ui.body}>Use for</Text>
+          <Text style={ui.body}>{t.profile.useFor}</Text>
           <View style={styles.valueRow}>
-            <Text style={styles.value}>{purposes[purposeIndex].label}</Text>
+            <Text style={styles.value}>{t.profile.purposes[purposes[purposeIndex]]}</Text>
             <Image source={require('../../assets/icons/chevron.svg')} style={styles.chevron} />
           </View>
         </Pressable>
       </Group>
 
-      <Section>Preferences</Section>
+      <Section>{t.profile.preferences}</Section>
       <Group>
         <View style={styles.row}>
-          <Text style={ui.body}>Notifications</Text>
-          <Pill on={notifications} label={notifications ? 'On' : 'Off'} accessibilityLabel="Notifications" onPress={() => setNotifications((v) => !v)} />
+          <Text style={ui.body}>{t.profile.notifications}</Text>
+          <Pill
+            on={notifications}
+            label={notifications ? t.profile.on : t.profile.off}
+            accessibilityLabel={t.profile.notifications}
+            onPress={() => setNotifications((v) => !v)}
+          />
         </View>
         <View style={styles.row}>
-          <Text style={ui.body}>Agent memory</Text>
-          <Pill on={memory} label={memory ? 'On' : 'Off'} accessibilityLabel="Agent memory" onPress={() => setMemory((v) => !v)} />
+          <Text style={ui.body}>{t.profile.memory}</Text>
+          <Pill
+            on={memory}
+            label={memory ? t.profile.on : t.profile.off}
+            accessibilityLabel={t.profile.memory}
+            onPress={() => setMemory((v) => !v)}
+          />
         </View>
-        <View style={styles.row}>
-          <Text style={ui.body}>Language</Text>
-          <Text style={styles.value}>English</Text>
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint={t.profile.nextOption}
+          onPress={() => setLang(lang === 'en' ? 'ko' : 'en')}
+          style={({ pressed }) => [styles.row, pressed && ui.pressed]}
+        >
+          <Text style={ui.body}>{t.profile.language}</Text>
+          <View style={styles.valueRow}>
+            <Text style={styles.value}>{languageNames[lang]}</Text>
+            <Image source={require('../../assets/icons/chevron.svg')} style={styles.chevron} />
+          </View>
+        </Pressable>
       </Group>
 
-      <BlackButton label="Sign out" onPress={() => router.replace('/welcome')} style={styles.signOut} />
+      <BlackButton label={t.profile.signOut} onPress={() => router.replace('/welcome')} style={styles.signOut} />
       <Text style={[ui.small, styles.version]}>duroma 1.0.0</Text>
     </TabScreen>
   );

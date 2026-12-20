@@ -4,10 +4,12 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
 export default function Photo() {
+  const { t } = useT();
   const { profile, update } = useProfile();
 
   const pick = async () => {
@@ -24,10 +26,10 @@ export default function Photo() {
     <Stage>
       <BackButton />
       <Logo />
-      <StepTitle>Add a profile photo</StepTitle>
-      <Caption>You can change this anytime in settings</Caption>
+      <StepTitle>{t.onboarding.photoTitle}</StepTitle>
+      <Caption>{t.onboarding.changeLater}</Caption>
 
-      <Pressable accessibilityRole="button" accessibilityLabel="Choose a profile photo" onPress={pick} style={styles.avatar}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t.onboarding.choosePhoto} onPress={pick} style={styles.avatar}>
         {profile.photoUri ? (
           <Image source={{ uri: profile.photoUri }} style={styles.photo} contentFit="cover" />
         ) : (
@@ -37,7 +39,7 @@ export default function Photo() {
       <Image source={require('../../../assets/icons/avatar-add.svg')} style={styles.add} pointerEvents="none" />
 
       <Pressable accessibilityRole="button" onPress={pick} style={({ pressed }) => [styles.addButton, pressed && { opacity: 0.85 }]}>
-        <Text style={styles.addLabel}>Add Photo</Text>
+        <Text style={styles.addLabel}>{t.onboarding.addPhoto}</Text>
       </Pressable>
 
       <NextButton onPress={() => router.push('/onboarding/purpose')} />

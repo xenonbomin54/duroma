@@ -4,8 +4,10 @@ import { StyleSheet, View } from 'react-native';
 import { Field } from '@/components/Field';
 import { BackButton, BlackButton, Logo, ScreenTitle, TextLink } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 
 export default function SignIn() {
+  const { t } = useT();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
@@ -13,11 +15,11 @@ export default function SignIn() {
     <Stage>
       <BackButton />
       <Logo />
-      <ScreenTitle top={263}>Sign in</ScreenTitle>
+      <ScreenTitle top={263}>{t.auth.signIn}</ScreenTitle>
       <View style={styles.form}>
         <View style={styles.fields}>
           <Field
-            label="Email"
+            label={t.auth.email}
             value={email}
             onChangeText={setEmail}
             placeholder="example@duroma.com"
@@ -27,7 +29,7 @@ export default function SignIn() {
             inset={15.5}
           />
           <Field
-            label="Password"
+            label={t.auth.password}
             value={password}
             onChangeText={setPassword}
             placeholder="ExamplePassw0rd!!"
@@ -36,9 +38,11 @@ export default function SignIn() {
             inset={14.5}
           />
         </View>
-        <BlackButton label="Sign in" onPress={() => router.replace('/home')} />
+        <BlackButton label={t.auth.signIn} onPress={() => router.replace('/home')} />
       </View>
-      <TextLink label="Forgot Password?" style={styles.forgot} />
+      <View style={styles.forgot}>
+        <TextLink label={t.auth.forgot} />
+      </View>
     </Stage>
   );
 }
@@ -56,7 +60,9 @@ const styles = StyleSheet.create({
   },
   forgot: {
     position: 'absolute',
-    left: 133,
+    left: 0,
+    right: 0,
     top: 704,
+    alignItems: 'center',
   },
 });

@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
 type Props = Omit<TextInputProps, 'style'> & {
@@ -11,6 +12,7 @@ type Props = Omit<TextInputProps, 'style'> & {
 };
 
 export function Field({ label, secret, inset = 15, eyeRight = 15, ...input }: Props) {
+  const { t } = useT();
   const [hidden, setHidden] = useState(true);
 
   return (
@@ -26,7 +28,7 @@ export function Field({ label, secret, inset = 15, eyeRight = 15, ...input }: Pr
         {secret && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={hidden ? 'Show password' : 'Hide password'}
+            accessibilityLabel={hidden ? t.auth.showPassword : t.auth.hidePassword}
             onPress={() => setHidden((h) => !h)}
             hitSlop={8}
             style={[styles.eye, { right: eyeRight }]}

@@ -2,16 +2,11 @@ import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { useChat } from '@/lib/chat';
+import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
-const suggestions = [
-  'Summarize my inbox',
-  'Plan my day',
-  'What is on my calendar?',
-  'Review my latest pull request',
-];
-
 export function Chat() {
+  const { t } = useT();
   const { current, thinking, send } = useChat();
   const scroll = useRef<ScrollViewInstance>(null);
   const messages = current?.messages ?? [];
@@ -23,9 +18,9 @@ export function Chat() {
   if (messages.length === 0) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.prompt}>What can I do for you?</Text>
+        <Text style={styles.prompt}>{t.chat.prompt}</Text>
         <View style={styles.chips}>
-          {suggestions.map((s) => (
+          {t.chat.suggestions.map((s) => (
             <Pressable
               key={s}
               accessibilityRole="button"
@@ -60,9 +55,9 @@ export function Chat() {
         ),
       )}
       {thinking && (
-        <View style={styles.theirs} accessibilityLabel="Agent is working">
+        <View style={styles.theirs} accessibilityLabel={t.chat.workingLabel}>
           <Image source={require('../../assets/images/logo-small.svg')} style={styles.avatar} />
-          <Text style={styles.thinking}>Working on it…</Text>
+          <Text style={styles.thinking}>{t.chat.working}</Text>
         </View>
       )}
     </ScrollView>

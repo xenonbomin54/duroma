@@ -4,17 +4,15 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
-const options: { value: Purpose; label: string }[] = [
-  { value: 'personal', label: 'for personal use' },
-  { value: 'education', label: 'for education' },
-  { value: 'work', label: 'for work' },
-  { value: 'creative', label: 'for creative work' },
-];
+const values: Purpose[] = ['personal', 'education', 'work', 'creative'];
 
 export default function PurposeStep() {
+  const { t } = useT();
+  const options = values.map((value) => ({ value, label: t.onboarding.purposes[value] }));
   const { profile, update } = useProfile();
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === profile.purpose) ?? options[0];
@@ -23,8 +21,8 @@ export default function PurposeStep() {
     <Stage>
       <BackButton />
       <Logo />
-      <StepTitle top={256}>What will you use for?</StepTitle>
-      <Caption>We can customize your experience</Caption>
+      <StepTitle top={256}>{t.onboarding.purposeTitle}</StepTitle>
+      <Caption>{t.onboarding.purposeCaption}</Caption>
 
       <NextButton onPress={() => router.replace('/home')} />
       <Progress step={4} />

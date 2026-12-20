@@ -1,25 +1,27 @@
 import { createContext, ReactNode, useContext, useState } from 'react';
+import type { Strings } from '@/lib/i18n';
 
 // Agents and connected services. Sample data until the agent backend exists;
 // kept in a provider so toggles survive switching tabs.
+// Agent names and service descriptions live in i18n, keyed by id.
 
-export type Agent = { id: string; name: string; task: string; running: boolean };
-export type Service = { id: string; name: string; detail: string; connected: boolean };
+export type Agent = { id: keyof Strings['agents']; running: boolean };
+export type Service = { id: keyof Strings['connections']['details']; name: string; connected: boolean };
 
 const initialAgents: Agent[] = [
-  { id: 'research', name: 'Research Agent', task: 'Summarizing 12 articles', running: true },
-  { id: 'mail', name: 'Email Assistant', task: 'Drafting 3 replies', running: true },
-  { id: 'schedule', name: 'Schedule Planner', task: 'Next run at 9:00', running: false },
-  { id: 'review', name: 'Code Reviewer', task: 'Reviewing pull request', running: true },
+  { id: 'research', running: true },
+  { id: 'mail', running: true },
+  { id: 'schedule', running: false },
+  { id: 'review', running: true },
 ];
 
 const initialServices: Service[] = [
-  { id: 'gmail', name: 'Gmail', detail: 'Read and draft emails', connected: true },
-  { id: 'calendar', name: 'Google Calendar', detail: 'See and plan events', connected: true },
-  { id: 'drive', name: 'Google Drive', detail: 'Search your files', connected: false },
-  { id: 'slack', name: 'Slack', detail: 'Read channels and send messages', connected: false },
-  { id: 'notion', name: 'Notion', detail: 'Read and write pages', connected: false },
-  { id: 'github', name: 'GitHub', detail: 'Review pull requests', connected: true },
+  { id: 'gmail', name: 'Gmail', connected: true },
+  { id: 'calendar', name: 'Google Calendar', connected: true },
+  { id: 'drive', name: 'Google Drive', connected: false },
+  { id: 'slack', name: 'Slack', connected: false },
+  { id: 'notion', name: 'Notion', connected: false },
+  { id: 'github', name: 'GitHub', connected: true },
 ];
 
 type Workspace = {

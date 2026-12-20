@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useT } from '@/lib/i18n';
 
 const providers = [
   { name: 'Google', icon: require('../../assets/icons/google.png') },
@@ -9,13 +10,14 @@ const providers = [
 ];
 
 export function SocialRow({ onSelect }: { onSelect?: (provider: string) => void }) {
+  const { t } = useT();
   return (
     <View style={styles.row}>
       {providers.map((p) => (
         <Pressable
           key={p.name}
           accessibilityRole="button"
-          accessibilityLabel={`Continue with ${p.name}`}
+          accessibilityLabel={t.welcome.continueWith(p.name)}
           onPress={() => onSelect?.(p.name)}
           style={styles.circle}
         >

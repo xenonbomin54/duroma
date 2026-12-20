@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ChatProvider } from '@/lib/chat';
+import { LocaleProvider } from '@/lib/i18n';
 import { ProfileProvider } from '@/lib/profile';
 import { WorkspaceProvider } from '@/lib/workspace';
 
@@ -15,14 +16,16 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <ProfileProvider>
-        <WorkspaceProvider>
-          <ChatProvider>
-            <StatusBar style="dark" />
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
-          </ChatProvider>
-        </WorkspaceProvider>
-      </ProfileProvider>
+      <LocaleProvider>
+        <ProfileProvider>
+          <WorkspaceProvider>
+            <ChatProvider>
+              <StatusBar style="dark" />
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+            </ChatProvider>
+          </WorkspaceProvider>
+        </ProfileProvider>
+      </LocaleProvider>
     </SafeAreaProvider>
   );
 }

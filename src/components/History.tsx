@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { Conversation, timeAgo, useChat } from '@/lib/chat';
+import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 export function History({ onOpen }: { onOpen: () => void }) {
+  const { t } = useT();
   const { conversations, open, startNew } = useChat();
   const [query, setQuery] = useState('');
 
@@ -17,20 +19,20 @@ export function History({ onOpen }: { onOpen: () => void }) {
   const now = Date.now();
   const groups: [string, Conversation[]][] = (
     [
-      ['Today', matches.filter((c) => now - c.updatedAt < DAY)],
-      ['Earlier', matches.filter((c) => now - c.updatedAt >= DAY)],
+      [t.history.today, matches.filter((c) => now - c.updatedAt < DAY)],
+      [t.history.earlier, matches.filter((c) => now - c.updatedAt >= DAY)],
     ] as [string, Conversation[]][]
   ).filter(([, list]) => list.length > 0);
 
   return (
     <TabScreen
-      title="History"
-      caption={`${matches.length} conversations`}
+      title={t.history.title}
+      caption={t.history.count(matches.length)}
       action={
         <Pill
           on
           role="button"
-          label="New chat"
+          label={t.history.newChat}
           onPress={() => {
             startNew();
             onOpen();
@@ -42,14 +44,14 @@ export function History({ onOpen }: { onOpen: () => void }) {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search conversations"
+          placeholder={t.history.search}
           placeholderTextColor={colors.placeholder}
           style={styles.searchInput}
           returnKeyType="search"
         />
       </View>
 
-      {groups.length === 0 && <Text style={[ui.small, styles.none]}>No conversations found</Text>}
+      {groups.length === 0 && <Text style={[ui.small, styles.none]}>{t.history.none}</Text>}
 
       {groups.map(([label, list]) => (
         <View key={label}>
@@ -75,7 +77,7 @@ export function History({ onOpen }: { onOpen: () => void }) {
                       {last.text}
                     </Text>
                   </View>
-                  <Text style={ui.small}>{timeAgo(c.updatedAt)}</Text>
+                  <Text style={ui.small}>{timeAgo(c.updatedAt, t)}</Text>
                 </Pressable>
               );
             })}

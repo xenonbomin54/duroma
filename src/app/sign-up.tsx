@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Field } from '@/components/Field';
 import { BackButton, BlackButton, Logo, ScreenTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
@@ -25,6 +26,7 @@ function Checkbox({ checked, onToggle, children }: { checked: boolean; onToggle:
 }
 
 export default function SignUp() {
+  const { t } = useT();
   const { update } = useProfile();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,11 +43,11 @@ export default function SignUp() {
     <Stage>
       <BackButton left={22} />
       <Logo />
-      <ScreenTitle top={254}>Sign up</ScreenTitle>
+      <ScreenTitle top={254}>{t.auth.signUp}</ScreenTitle>
       <View style={styles.form}>
         <View style={styles.fields}>
           <Field
-            label="Email"
+            label={t.auth.email}
             value={email}
             onChangeText={setEmail}
             placeholder="example@duroma.com"
@@ -55,7 +57,7 @@ export default function SignUp() {
             inset={15.5}
           />
           <Field
-            label="Password"
+            label={t.auth.password}
             value={password}
             onChangeText={setPassword}
             placeholder="ExamplePassw0rd!!"
@@ -65,7 +67,7 @@ export default function SignUp() {
             eyeRight={17}
           />
           <Field
-            label="Confirm Password"
+            label={t.auth.confirm}
             value={confirm}
             onChangeText={setConfirm}
             placeholder="ExamplePassw0rd!!"
@@ -76,14 +78,17 @@ export default function SignUp() {
         </View>
         <View style={styles.agreements}>
           <Checkbox checked={terms} onToggle={() => setTerms((v) => !v)}>
-            I agree to the <Text style={styles.strong}>Terms of Service</Text> and{' '}
-            <Text style={styles.strong}>Privacy Policy</Text>
+            {t.auth.termsBefore}
+            <Text style={styles.strong}>{t.auth.terms}</Text>
+            {t.auth.termsMiddle}
+            <Text style={styles.strong}>{t.auth.privacy}</Text>
+            {t.auth.termsAfter}
           </Checkbox>
           <Checkbox checked={marketing} onToggle={() => setMarketing((v) => !v)}>
-            I agree to receive marketing communications (optional)
+            {t.auth.marketing}
           </Checkbox>
         </View>
-        <BlackButton label="Sign up" onPress={submit} style={styles.submit} />
+        <BlackButton label={t.auth.signUp} onPress={submit} style={styles.submit} />
       </View>
     </Stage>
   );
