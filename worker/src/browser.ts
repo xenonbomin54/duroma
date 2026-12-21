@@ -44,7 +44,7 @@ export const MAX_BROWSER_STEPS = 15;
 const MAX_BROWSER_MS = 150_000;
 const NAV_TIMEOUT_MS = 15_000;
 const TEXT_PART = 3500;
-const MAX_ELEMENTS = 60;
+const MAX_ELEMENTS = 100;
 
 export type BrowserArgs = {
   action?: unknown;
@@ -119,15 +119,27 @@ const SNAPSHOT = `(() => {
   const maxElements = ${MAX_ELEMENTS};
   const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim();
   document.querySelectorAll('[data-dm]').forEach((e) => e.removeAttribute('data-dm'));
-  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],summary';
+  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=combobox],[role=searchbox],[aria-checked],[contenteditable=""],[contenteditable=true],summary';
+  // A list row's text, to say which item an unlabeled checkbox belongs to.
+  const rowText = (el) => {
+    const row = el.closest('li,tr,[role=row],[role=listitem],[class*=item],[class*=row]');
+    return row && row !== el ? clean(row.innerText).slice(0, 70) : '';
+  };
+  const hint = (el) => clean([el.title, el.getAttribute('aria-label'), el.getAttribute('data-tooltip'), el.id, typeof el.className === 'string' ? el.className : ''].join(' ')).slice(0, 60);
+  const isToggle = (el) => el.matches('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[aria-checked]') || /check|chk/i.test(hint(el));
   const vh = window.innerHeight;
   const elements = [];
   let n = 0;
+  const seen = new Set();
   for (const el of Array.from(document.querySelectorAll(selector))) {
-    const r = el.getBoundingClientRect();
+    // Many sites hide the real checkbox and draw its label instead: judge it by the label.
+    const box = (el.matches('input[type=checkbox],input[type=radio]') && el.labels && el.labels[0]) || el;
+    if (seen.has(box)) continue;
+    const r = box.getBoundingClientRect();
     if (r.width < 2 || r.height < 2 || r.bottom < -vh * 0.3 || r.top > vh * 1.3) continue;
-    const st = getComputedStyle(el);
-    if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') continue;
+    const st = getComputedStyle(box);
+    if (st.visibility === 'hidden' || st.display === 'none' || (st.opacity === '0' && box === el)) continue;
+    seen.add(box);
     const tag = el.tagName.toLowerCase();
     let kind = el.getAttribute('role') || (tag === 'a' ? 'link' : tag);
     let label = '';
@@ -137,6 +149,7 @@ const SNAPSHOT = `(() => {
       if (tag === 'select') {
         label += ' = "' + clean(el.selectedOptions[0] && el.selectedOptions[0].text) + '" options: ' + Array.from(el.options).slice(0, 20).map((o) => clean(o.text)).join(' | ');
       } else if (el.type === 'checkbox' || el.type === 'radio') {
+        if (!label) label = rowText(el) || hint(el);
         label += el.checked ? ' (checked)' : ' (not checked)';
       } else if (el.hasAttribute('data-dm-secret')) {
         label += ' (filled securely)';
@@ -146,6 +159,14 @@ const SNAPSHOT = `(() => {
     } else {
       const img = el.querySelector('img');
       label = clean(el.getAttribute('aria-label') || el.innerText || el.title || (img && img.getAttribute('alt')) || el.getAttribute('alt'));
+      if (isToggle(el)) {
+        if (!label) label = rowText(el) || hint(el) || 'checkbox';
+        const on = el.getAttribute('aria-checked') || el.getAttribute('aria-pressed');
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (!/checkbox/.test(kind)) kind = 'checkbox';
+        label += on === 'true' || /\\b(is_)?(checked|selected|on|active)\\b/i.test(cls) ? ' (checked)' : ' (not checked)';
+      }
+      if (!label) label = hint(el);
       if (!label) continue;
     }
     n++;
@@ -220,6 +241,8 @@ export class AgentBrowser {
   private restored = new Set<string>();
   private signedIn = new Set<string>();
   private savedLogins = new Map<string, boolean>();
+  // Pop-ups ("삭제하시겠습니까?") the last click brought up.
+  private dialogs: string[] = [];
 
   constructor(
     private env: Cloudflare.Env,
@@ -313,6 +336,14 @@ export class AgentBrowser {
   private async prepare(page: Page) {
     await page.setViewport({ width: 1280, height: 900 });
     await page.setExtraHTTPHeaders({ 'Accept-Language': this.lang === 'ko' ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9' });
+    // A confirm pop-up after a click the model chose ("삭제할까요?") is accepted, unless it would
+    // complete a purchase or payment: that needs the user's approval first (action confirm).
+    page.on('dialog', (d) => {
+      const msg = d.message().replace(/\s+/g, ' ').trim().slice(0, 200);
+      const risky = COMMITS.test(msg) && !BROWSES.test(msg) && this.approvedOn !== page.url();
+      this.dialogs.push(risky ? `${msg} (declined: it needs the user's approval first, use action confirm)` : `${msg} (answered OK)`);
+      (d.type() === 'beforeunload' || !risky ? d.accept() : d.dismiss()).catch(() => {});
+    });
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       if (req.isInterceptResolutionHandled()) return;
@@ -405,6 +436,29 @@ export class AgentBrowser {
     return `Login form. If the user asked you to sign in here, your next step is: browser with action "handoff" and a short summary of what to do (e.g. "Sign in to Naver"). The user signs in themselves in a live view of this browser (that also covers CAPTCHAs and 2-step checks), then you continue. Do not ask for their ID or password in the chat.`;
   }
 
+  // Clicks like a person would; a hidden checkbox goes through its label, and an element the mouse
+  // can't reach (covered, zero-sized) gets a plain DOM click.
+  private async press(page: Page, found: { id: number; el: ElementHandle }) {
+    const target = await page.evaluate(
+      onElement(
+        found.id,
+        `const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+        if ((e.type === 'checkbox' || e.type === 'radio') && (r.width < 4 || r.height < 4 || st.opacity === '0') && e.labels && e.labels[0]) {
+          e.labels[0].setAttribute('data-dm-label', '1'); return 'label';
+        }
+        return 'self';`,
+      ),
+    );
+    const el = target === 'label' ? ((await page.$('[data-dm-label]')) ?? found.el) : found.el;
+    try {
+      await el.click();
+    } catch {
+      await el.evaluate((e) => (e as unknown as { click(): void }).click());
+    } finally {
+      if (target === 'label') await page.evaluate("document.querySelectorAll('[data-dm-label]').forEach((x) => x.removeAttribute('data-dm-label'))");
+    }
+  }
+
   private async element(page: Page, n: unknown): Promise<{ id: number; el: ElementHandle } | string> {
     const id = Number(n);
     if (!Number.isInteger(id) || id < 1) return 'Give element: the number of a button, link or field from the last page view.';
@@ -451,10 +505,12 @@ export class AgentBrowser {
         }
         // Links that would open a new tab open here instead.
         await page.evaluate(onElement(found.id, "e.removeAttribute('target'); const a = e.closest('a'); if (a) a.removeAttribute('target'); return true;"));
-        await found.el.click();
+        this.dialogs = [];
+        await this.press(page, found);
         await this.settle(page);
         await this.followNewTab();
-        return this.look(this.page!);
+        const asked = this.dialogs.length ? `The page asked: ${this.dialogs.map((d) => `"${d}"`).join(', ')}.` : '';
+        return this.look(this.page!, asked);
       }
       if (action === 'type') {
         const found = await this.element(page, args.element);
