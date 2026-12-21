@@ -243,6 +243,8 @@ export type SecretKind = 'username' | 'password' | 'code' | 'card_number' | 'car
 export type AgentAsk = { id: string; seconds: number } & (
   | { kind: 'secret'; site: string; fields: SecretKind[]; canSave: boolean }
   | { kind: 'confirm'; site: string; summary: string }
+  // The user does a step themselves in a live view of the agent's browser (`url`), then presses Done there.
+  | { kind: 'handoff'; site: string; url: string; reason: string }
 );
 export type AgentProgress = { text: string; tool?: string; query?: string; ask?: AgentAsk };
 
@@ -396,4 +398,23 @@ export async function connectNaverMail(user: string, password: string): Promise<
 
 export async function disconnectNaverMail(): Promise<void> {
   await post('/connections/naver/disconnect', {}).catch(() => null);
+}
+
+// Sites the agent's browser stays signed in to (cookies kept encrypted on the agent server).
+export async function fetchSessions(): Promise<{ site: string; savedAt: string }[] | null> {
+  if (!AGENT_URL) return null;
+  try {
+    const { ok, data } = await post<{ sessions?: { site: string; savedAt: string }[] }>('/sessions', {});
+    return ok && data.sessions ? data.sessions : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteSession(site: string): Promise<boolean> {
+  try {
+    return (await post('/sessions/delete', { site })).ok;
+  } catch {
+    return false;
+  }
 }

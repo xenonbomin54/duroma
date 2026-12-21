@@ -1,5 +1,6 @@
+import * as WebBrowser from 'expo-web-browser';
 import { useState } from 'react';
-import { Pressable, StyleSheet, TextInputProps, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, TextInputProps, View } from 'react-native';
 import { Field } from '@/components/Field';
 import { Pill, ui } from '@/components/kit';
 import { Text } from '@/components/Text';
@@ -44,6 +45,39 @@ export function SecureAsk({ ask }: { ask: AgentAsk }) {
     setState(res === 'ok' ? done : res);
   };
 
+  const open = state === 'open' || state === 'sending' || state === 'failed';
+
+  // The live view opens in a new tab on the web, in an in-app browser on phones.
+  const openLive = (url: string) => {
+    if (Platform.OS === 'web') Linking.openURL(url).catch(() => {});
+    else WebBrowser.openBrowserAsync(url).catch(() => {});
+  };
+
+  if (ask.kind === 'handoff') {
+    return (
+      <View style={[ui.box, styles.card]}>
+        <Text style={ui.strong}>{s.handoffTitle(ask.site)}</Text>
+        <Text style={styles.body}>{ask.reason}</Text>
+        <Text style={ui.small}>{s.handoffNote}</Text>
+        <Text style={ui.small}>{s.handoffSaved}</Text>
+        {state === 'failed' || state === 'expired' ? <Text style={styles.error}>{state === 'failed' ? s.failed : s.expired}</Text> : null}
+        {open ? (
+          <View style={styles.buttons}>
+            <Pressable accessibilityRole="button" onPress={() => send({ cancelled: true }, 'cancelled')} hitSlop={8} disabled={state === 'sending'}>
+              <Text style={styles.cancel}>{s.cancel}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => send({ approved: true }, 'approved')} hitSlop={8} disabled={state === 'sending'}>
+              <Text style={styles.cancel}>{s.finished}</Text>
+            </Pressable>
+            <Pill on role="button" label={s.open} onPress={() => openLive(ask.url)} />
+          </View>
+        ) : (
+          <Text style={styles.done}>{state === 'cancelled' ? s.cancelled : s.handedBack}</Text>
+        )}
+      </View>
+    );
+  }
+
   const title =
     ask.kind === 'confirm'
       ? s.approveTitle(ask.site)
@@ -52,7 +86,6 @@ export function SecureAsk({ ask }: { ask: AgentAsk }) {
         : fields.some((k) => k.startsWith('card_'))
           ? s.cardTitle(ask.site)
           : s.codeTitle(ask.site);
-  const open = state === 'open' || state === 'sending' || state === 'failed';
 
   return (
     <View style={[ui.box, styles.card]}>

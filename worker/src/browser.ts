@@ -20,6 +20,7 @@
 // approval first (action confirm).
 
 import puppeteer, { type Browser, type ConnectionTransport, type ElementHandle, type Page } from '@cloudflare/puppeteer';
+import type { SavedCookie, SessionStore } from './sessions';
 import { maskUser, siteOf, type Vault } from './vault';
 
 declare global {
@@ -65,13 +66,18 @@ export type SecretKind = (typeof SECRET_KINDS)[number];
 // What the app is asked mid-run: a secure card for secrets, or approval of a purchase.
 export type Ask =
   | { kind: 'secret'; site: string; fields: SecretKind[]; canSave: boolean }
-  | { kind: 'confirm'; site: string; summary: string };
+  | { kind: 'confirm'; site: string; summary: string }
+  // The user takes over this browser in a live view (sign in, a check, a payment), then presses Done.
+  | { kind: 'handoff'; site: string; url: string; reason: string };
 export type AskAnswer = { values: Record<string, string>; save: boolean; approved: boolean; cancelled: boolean };
 
 export type BrowserHooks = {
   // Shows the question in the app and waits for the answer (null: no answer in time).
-  ask?: (q: Ask) => Promise<AskAnswer | null>;
+  // `signal` ends the wait early (the live view finished on its own).
+  ask?: (q: Ask, signal?: AbortSignal) => Promise<AskAnswer | null>;
   vault?: Vault | null;
+  // Signed-in sessions per site, restored when a page opens and saved when the run ends.
+  sessions?: SessionStore | null;
   // Local testing only: let the browser open this machine's addresses.
   allowPrivate?: boolean;
 };
@@ -184,6 +190,12 @@ function fits(kind: SecretKind, f: FieldInfo) {
 // What a button or link says, to spot one that completes a purchase.
 const LABEL = `return ((e.innerText || '') + ' ' + (e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim().slice(0, 200);`;
 
+// How long the user has to finish a step in the live view (Cloudflare's browser).
+const HANDOFF_MS = 180_000;
+
+// A CDP session used with vendor commands (Cloudflare.*, Browserless.*) the typings don't know.
+type Cdp = { send(method: string, params?: object): Promise<unknown>; on(event: string, handler: (e: unknown) => void): void; detach(): Promise<void> };
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class BrowserUnavailable extends Error {}
@@ -201,6 +213,13 @@ export class AgentBrowser {
   private approvedOn: string | null = null;
   // Sites whose saved login was already tried this run: a second try asks the user (it may be outdated).
   private vaultTried = new Set<string>();
+  // Where the browser came from: a live view works differently on each.
+  private backend: 'cloudflare' | 'browserless' = 'cloudflare';
+  // Sites whose saved session was put back, and sites signed in to during this run: their cookies
+  // are saved when the run ends.
+  private restored = new Set<string>();
+  private signedIn = new Set<string>();
+  private savedLogins = new Map<string, boolean>();
 
   constructor(
     private env: Cloudflare.Env,
@@ -208,10 +227,10 @@ export class AgentBrowser {
     private hooks: BrowserHooks = {},
   ) {}
 
-  private async waitFor(q: Ask): Promise<AskAnswer | null> {
+  private async waitFor(q: Ask, signal?: AbortSignal): Promise<AskAnswer | null> {
     const t0 = Date.now();
     try {
-      return (await this.hooks.ask?.(q)) ?? null;
+      return (await this.hooks.ask?.(q, signal)) ?? null;
     } finally {
       this.waitedMs += Date.now() - t0;
     }
@@ -248,6 +267,7 @@ export class AgentBrowser {
       try {
         const browser = await this.connectBrowserless();
         this.maxMs = BROWSERLESS_MAX_MS;
+        this.backend = 'browserless';
         console.log('using browserless');
         return browser;
       } catch (e) {
@@ -322,6 +342,13 @@ export class AgentBrowser {
     }
   }
 
+  // Whether the user has a saved login for the page's site (asked once per site).
+  private async checkSavedLogin() {
+    const site = this.siteHere();
+    if (!site || this.savedLogins.has(site) || !this.hooks.vault) return;
+    this.savedLogins.set(site, !!(await this.hooks.vault.find(site).catch(() => null)));
+  }
+
   private async look(page: Page, note = ''): Promise<BrowserStep> {
     let snap: Snapshot;
     try {
@@ -331,6 +358,7 @@ export class AgentBrowser {
       await this.settle(page);
       snap = (await page.evaluate(SNAPSHOT)) as Snapshot;
     }
+    if (snap.elements.some((l) => /^\[\d+\] input\[password\]/.test(l))) await this.checkSavedLogin();
     return { text: this.describe(snap, 1, note), visited: { title: snap.title || snap.url, url: snap.url } };
   }
 
@@ -360,7 +388,7 @@ export class AgentBrowser {
   // A login form on screen: spell out the secure_fill call, so the model doesn't ask for the
   // user's ID or password in the chat.
   private loginHint(elements: string[]) {
-    if (!this.hooks.ask && !this.hooks.vault) return '';
+    if (!this.hooks.ask) return '';
     const num = (line: string) => line.match(/^\[(\d+)\]/)?.[1];
     const at = elements.findIndex((l) => /^\[\d+\] input\[password\]/.test(l) && !l.includes('(filled securely)'));
     if (at < 0) return '';
@@ -371,7 +399,10 @@ export class AgentBrowser {
     const fields = [user ? `{"element": ${num(user)}, "kind": "username"}` : '', `{"element": ${num(elements[at])}, "kind": "password"}`]
       .filter(Boolean)
       .join(', ');
-    return `Login form. If the user asked you to sign in here, your next step is: browser with action "secure_fill", fields [${fields}], submit true. That shows the user a secure card in the app (or uses their saved login). Do not ask for their ID or password in the chat.`;
+    if (this.savedLogins.get(this.siteHere())) {
+      return `Login form, and the user has a saved login for this site. If they asked you to sign in here, your next step is: browser with action "secure_fill", fields [${fields}], submit true. Do not ask for their ID or password in the chat.`;
+    }
+    return `Login form. If the user asked you to sign in here, your next step is: browser with action "handoff" and a short summary of what to do (e.g. "Sign in to Naver"). The user signs in themselves in a live view of this browser (that also covers CAPTCHAs and 2-step checks), then you continue. Do not ask for their ID or password in the chat.`;
   }
 
   private async element(page: Page, n: unknown): Promise<{ id: number; el: ElementHandle } | string> {
@@ -393,6 +424,7 @@ export class AgentBrowser {
       const url = checkUrl(String(args.url ?? ''), this.hooks.allowPrivate);
       if (typeof url === 'string') return { text: url };
       const page = await this.open();
+      await this.restore(page, siteOf(url.hostname));
       try {
         const res = await page.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
         await this.settle(page);
@@ -476,6 +508,7 @@ export class AgentBrowser {
         return this.look(page);
       }
       if (action === 'secure_fill') return await this.secureFill(page, args);
+      if (action === 'handoff') return await this.handoff(page, args);
       if (action === 'confirm') {
         const summary = String(args.summary ?? '').trim().slice(0, 400);
         if (!summary) return { text: 'Give summary: one line with what will happen, the price and the site.' };
@@ -562,12 +595,129 @@ export class AgentBrowser {
       await this.settle(page);
       await this.followNewTab();
     }
+    if (kinds.includes('password')) this.signedIn.add(site);
     const filled = fields.map((f) => `${f.kind} into [${f.id}]`).join(', ');
     return this.look(this.page!, `Filled ${filled}, ${from}. The values are hidden from you.${saved}`);
   }
 
+  // Puts back the saved session for a site before its first page opens.
+  private async restore(page: Page, site: string) {
+    if (!this.hooks.sessions || this.restored.has(site) || this.signedIn.has(site)) return;
+    this.restored.add(site);
+    const cookies = await this.hooks.sessions.load(site).catch(() => null);
+    if (!cookies?.length) return;
+    try {
+      const cdp = await page.createCDPSession();
+      await (cdp as unknown as Cdp).send('Network.setCookies', { cookies });
+      await cdp.detach().catch(() => {});
+    } catch (e) {
+      console.error('restoring session failed', String(e).slice(0, 200));
+    }
+  }
+
+  // Saves the cookies of the sites signed in to (or restored) during this run.
+  private async saveSessions() {
+    const sites = [...new Set([...this.signedIn, ...this.restored])];
+    if (!this.hooks.sessions || !this.page || sites.length === 0) return;
+    try {
+      const cdp = await this.page.createCDPSession();
+      const { cookies } = (await (cdp as unknown as Cdp).send('Network.getAllCookies')) as { cookies: (SavedCookie & { session?: boolean })[] };
+      for (const site of sites) {
+        const mine = cookies
+          .filter((c) => {
+            const d = c.domain.replace(/^\./, '');
+            return d === site || d.endsWith(`.${site}`);
+          })
+          .map(({ name, value, domain, path, expires, httpOnly, secure, sameSite, session }) => ({
+            name,
+            value,
+            domain,
+            path,
+            ...(session ? {} : { expires }),
+            httpOnly,
+            secure,
+            ...(sameSite ? { sameSite } : {}),
+          }));
+        if (mine.length > 0) await this.hooks.sessions.save(site, mine);
+      }
+    } catch (e) {
+      console.error('saving sessions failed', String(e).slice(0, 200));
+    }
+  }
+
+  // The user does a step themselves in a live view of this browser: signing in, a CAPTCHA or
+  // 2-step check, or paying. The link goes only to the app; the model never sees it.
+  private async handoff(page: Page, args: BrowserArgs): Promise<BrowserStep> {
+    if (!this.hooks.ask) return { text: 'Handing over needs a signed-in user in the app. Tell the user to do this step on the site themselves.' };
+    const reason = String(args.summary ?? args.text ?? '').trim().slice(0, 200) || (this.lang === 'ko' ? '이 단계를 직접 해 주세요' : 'Please do this step yourself');
+    const site = this.siteHere();
+    // Browserless sessions end at 2 minutes: the handoff gets what is left.
+    const ms = this.backend === 'browserless' ? Math.max(30_000, BROWSERLESS_SESSION_MS - (Date.now() - this.startedAt) - 10_000) : HANDOFF_MS;
+    let live: { url: string; done: Promise<boolean>; end: () => Promise<void> };
+    try {
+      live = await this.liveView(page, reason, ms);
+    } catch (e) {
+      console.error('live view failed', this.backend, String(e).slice(0, 300));
+      // Local testing only: no live view in a local Chrome, so the card links to the page itself and
+      // the user presses "I'm done" in the app.
+      if (this.hooks.allowPrivate) live = { url: page.url(), done: new Promise<boolean>(() => {}), end: async () => {} };
+      else return { text: 'The live view could not be opened. Tell the user to do this step on the site themselves, then ask again.' };
+    }
+    const stop = new AbortController();
+    const asked = this.waitFor({ kind: 'handoff', site, url: live.url, reason }, stop.signal);
+    const result = await Promise.race([
+      live.done.then((ok) => (ok ? 'done' : 'failed')),
+      asked.then((a) => (a?.approved ? 'done' : 'cancelled')),
+    ]);
+    stop.abort();
+    await live.end().catch(() => {});
+    if (result !== 'done') return { text: `The user did not finish this step (${result}). Do not try again by yourself; ask what they want to do.` };
+    await this.settle(this.page!);
+    await this.followNewTab();
+    this.signedIn.add(site);
+    this.signedIn.add(this.siteHere());
+    return this.look(this.page!, 'The user says they finished. Check the page to see whether it worked, then continue.');
+  }
+
+  private async liveView(page: Page, instructions: string, ms: number) {
+    const cdp = (await page.createCDPSession()) as unknown as Cdp;
+    if (this.backend === 'browserless') {
+      let finish: (ok: boolean) => void = () => {};
+      const done = new Promise<boolean>((r) => (finish = r));
+      cdp.on('Browserless.liveComplete', (e) => {
+        const reason = (e as { reason?: string }).reason;
+        if (reason === 'viewerDisconnected') return;
+        finish(reason === 'userDone');
+      });
+      const res = (await cdp.send('Browserless.liveURL', {
+        timeout: ms,
+        quality: 60,
+        instructions,
+        doneLabel: this.lang === 'ko' ? '완료' : 'Done',
+        requesterName: 'duroma',
+      })) as { liveURL?: string; liveURLId?: string; error?: string };
+      if (!res.liveURL) throw new Error(res.error ?? 'no live URL');
+      return {
+        url: res.liveURL,
+        done,
+        end: async () => void (await cdp.send('Browserless.closeLiveURL', { liveURLId: res.liveURLId }).catch(() => {})),
+      };
+    }
+    let finish: (ok: boolean) => void = () => {};
+    const done = new Promise<boolean>((r) => (finish = r));
+    cdp.on('Cloudflare.handoffComplete', (e) => {
+      const r = e as { success?: boolean; result?: { success?: boolean } };
+      finish(!!(r.result?.success ?? r.success));
+    });
+    await cdp.send('Cloudflare.handoff', { instructions, timeout: ms });
+    const view = (await cdp.send('Cloudflare.getLiveView', { mode: 'tab', expiresInMs: Math.max(60_000, ms) })) as { devtoolsFrontendUrl?: string };
+    if (!view.devtoolsFrontendUrl) throw new Error('no live view URL');
+    return { url: view.devtoolsFrontendUrl, done, end: async () => {} };
+  }
+
   async close() {
     const b = this.browser;
+    if (b) await this.saveSessions();
     this.browser = null;
     this.page = null;
     if (b) {
@@ -582,11 +732,11 @@ export const browserTool = {
   function: {
     name: 'browser',
     description:
-      'Use a real web browser, one step per call: open a page, click, type, select, scroll, go back or read more. Every step returns the page as text (address, title, part of its text) and numbered buttons, links and fields on screen; use those numbers as element. secure_fill fills logins, verification codes and card details without showing them to you; confirm asks the user to approve a purchase, payment, booking or sign-up before you click it.',
+      'Use a real web browser, one step per call: open a page, click, type, select, scroll, go back or read more. Every step returns the page as text (address, title, part of its text) and numbered buttons, links and fields on screen; use those numbers as element. handoff lets the user do a step themselves in a live view of this browser (signing in, CAPTCHAs, 2-step checks, paying), then you continue; secure_fill fills a saved login without showing it to you; confirm asks the user to approve a purchase, payment, booking or sign-up before you click it.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'type', 'select', 'scroll', 'back', 'read', 'secure_fill', 'confirm'] },
+        action: { type: 'string', enum: ['open', 'click', 'type', 'select', 'scroll', 'back', 'read', 'secure_fill', 'confirm', 'handoff'] },
         url: { type: 'string', description: 'open: the page address.' },
         element: { type: 'integer', description: 'click, type, select: the number shown before the element in the last page view.' },
         text: { type: 'string', description: 'type: what to type into the field.' },
@@ -604,7 +754,10 @@ export const browserTool = {
             required: ['element', 'kind'],
           },
         },
-        summary: { type: 'string', description: 'confirm: one line for the user: what will happen, the price and the site.' },
+        summary: {
+          type: 'string',
+          description: 'confirm: one line for the user: what will happen, the price and the site. handoff: what the user should do, e.g. "네이버에 로그인해 주세요".',
+        },
       },
       required: ['action'],
     },
