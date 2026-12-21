@@ -28,6 +28,8 @@
     "BROWSER_BACKEND": "auto",
     // Connections one free account may have: the Google account counts as one, each other app as one.
     "FREE_CONNECTION_LIMIT": "5",
+    // Free plan: new emails a day that get a reply draft (checked hourly; paid: every 10 minutes, no cap).
+    "FREE_DRAFTS_PER_DAY": "3",
     // Supabase project the app signs in with (public URL and publishable key, same as the app's).
     // When set, /chat requires a signed-in user and limits count per account instead of per IP.
     // Leave empty to accept anonymous calls (demo mode).
@@ -44,8 +46,18 @@
   // Chrome; "remote": true there would use the account's Browser Run time instead.
   "browser": { "binding": "BROWSER" },
   // Hands the user's answer to a secure card (login, code, purchase approval) to the waiting run.
-  "durable_objects": { "bindings": [{ "name": "ASKS", "class_name": "AskBox" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AskBox"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ASKS", "class_name": "AskBox" },
+      { "name": "AUTOMATION", "class_name": "Automation" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AskBox"] },
+    { "tag": "v2", "new_sqlite_classes": ["Automation"] }
+  ],
+  // Briefings (00:00 UTC) and new-mail drafts: see src/automation.ts.
+  "triggers": { "crons": ["*/10 * * * *"] },
   // Workers AI (the photo backup above). Free: 10,000 neurons a day; one photo is about 35.
   "ai": { "binding": "AI" },
   // Approximate limits, counted per Cloudflare location (period must be 10 or 60 seconds).

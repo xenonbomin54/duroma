@@ -151,6 +151,8 @@ type Chat = {
   connectFor: (service: string, name: string) => Promise<void>;
   // A service connected from its own form in the chat (Naver Mail): the agent carries on.
   connectedFor: (name: string) => void;
+  // A briefing or drafts the agent made on its own: opened as a conversation (`id` keeps it to one).
+  openFromAgent: (id: string, title: string, reply: { text: string; sources: AgentSource[]; actions: PendingAction[] }) => void;
 };
 
 const ChatContext = createContext<Chat | null>(null);
@@ -284,6 +286,31 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   const send = (raw: string, images?: ChatImage[]) => ask(currentId, raw, images);
+
+  const openFromAgent: Chat['openFromAgent'] = (id, title, reply) => {
+    if (conversations.some((c) => c.id === id)) return select(id);
+    setConversations((list) => [{ id, title, updatedAt: Date.now(), messages: [] }, ...list]);
+    select(id);
+    if (persist && supabase) {
+      created.current.set(
+        id,
+        supabase
+          .from('conversations')
+          .insert({ id, title })
+          .then(({ error }) => {
+            if (error) console.warn('conversation not saved', error.message);
+          }),
+      );
+    }
+    append(id, {
+      id: nextId(),
+      from: 'agent',
+      text: reply.text,
+      ...(reply.sources.length > 0 ? { sources: reply.sources } : {}),
+      ...(reply.actions.length > 0 ? { actions: reply.actions.map((a) => ({ ...a, status: 'pending' as const })) } : {}),
+      at: Date.now(),
+    });
+  };
 
   // Sends `raw` (and any pictures) as the user's message in conversation `into` (a new one when null)
   // and gets the answer.
@@ -483,6 +510,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         decide,
         connectFor,
         connectedFor,
+        openFromAgent,
       }}
     >
       {children}

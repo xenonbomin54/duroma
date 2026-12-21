@@ -17,9 +17,11 @@ import { AgentBrowser, BrowserUnavailable, browserConfigured, browserTool, MAX_B
 import { askBox, parseAnswer } from './asks';
 import { vaultFor } from './vault';
 import * as naver from './naver';
+import * as auto from './automation';
 import { sessionStore } from './sessions';
 
 export { AskBox } from './asks';
+export { Automation } from './automation';
 
 // Local testing without accounts: wrangler dev with SUPABASE_URL empty and BROWSER_ALLOW_PRIVATE=true.
 const localTest = (env: Cloudflare.Env) => env.BROWSER_ALLOW_PRIVATE === 'true' && !(env.SUPABASE_URL as string);
@@ -1297,6 +1299,124 @@ async function appsCallback(url: URL, env: Cloudflare.Env): Promise<Response> {
   return Response.redirect(withParam(withParam(state.ret, 'app', state.toolkit), 'result', result), 302);
 }
 
+// ---- Briefings and drafts (run by the cron, see automation.ts) ----
+
+// Free plan: drafts for at most this many new emails a day (paid: no cap).
+const freeDraftsPerDay = (env: Cloudflare.Env) => Number(env.FREE_DRAFTS_PER_DAY) || 3;
+const MAX_DRAFTS_PER_RUN = 5;
+const SEEN_KEEP = 300;
+
+// Midnight to midnight today in a time zone, as instants (ISO).
+function dayRange(timeZone: string) {
+  const now = new Date();
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+      .formatToParts(now)
+      .map((x) => [x.type, x.value]),
+  );
+  const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute);
+  const offset = Math.round((wall - now.getTime()) / 60_000) * 60_000;
+  const start = Date.UTC(+p.year, +p.month - 1, +p.day) - offset;
+  return { from: new Date(start).toISOString(), to: new Date(start + 24 * 60 * 60 * 1000).toISOString() };
+}
+
+const within = (date: string, ms: number) => {
+  const t = Date.parse(date);
+  return Number.isFinite(t) && Date.now() - t < ms;
+};
+
+async function runAutomation(env: Cloudflare.Env, uid: string, kind: auto.JobKind, s: auto.Settings, state: auto.JobState): Promise<auto.JobResult> {
+  const ko = s.lang === 'ko';
+  const [client, appList, n] = await Promise.all([
+    google.googleConfigured(env) ? google.client(env, uid).catch(() => null) : null,
+    apps.composioConfigured(env) ? apps.connections(env, uid).catch(() => []) : [],
+    naver.naverConfigured(env) ? naver.naverClient(env, uid) : null,
+  ]);
+  const has = (x: google.GoogleService) => !!client?.services.includes(x);
+  const g: GoogleAccess = client
+    ? { client, mail: has('gmail'), schedule: has('calendar'), drive: false, driveWrite: false, contacts: has('contacts'), paused: [] }
+    : null;
+  const connected = apps.activeToolkits(appList);
+  const a: AppsAccess = connected.length ? { uid, connected } : null;
+  if (!g?.mail && !g?.schedule && !n && !a) return null;
+
+  const run = async (text: string) => {
+    const req: ChatRequest = { messages: [{ role: 'user', text }], lang: s.lang, services: [], research: false, mail: true, schedule: true, timeZone: s.timeZone };
+    const none = { key: 'automation', used: 0, limit: 0 };
+    const { text: out, sources, actions } = await runAgent(req, env, none, g, a, { left: 0, limit: 0 }, undefined, undefined, undefined, n);
+    return { text: out.trim(), sources, actions };
+  };
+  const gmailQuery = '-category:promotions -category:social';
+
+  if (kind === 'briefing') {
+    const day = dayRange(s.timeZone);
+    const [mail, naverMail, events] = await Promise.all([
+      g?.mail ? google.gmailSearch(client!, `newer_than:1d in:inbox ${gmailQuery}`, 15).catch(() => null) : null,
+      n ? naver.naverSearch(n, '', 15).then((l) => l.filter((m) => within(m.date, 26 * 3600_000))).catch(() => null) : null,
+      g?.schedule ? google.calendarList(client!, day.from, day.to).catch(() => null) : null,
+    ]);
+    const drafts = s.unlimited ? MAX_DRAFTS_PER_RUN : freeDraftsPerDay(env);
+    const data = JSON.stringify({ gmail: mail, naverMail, calendarToday: events }).slice(0, 14_000);
+    const prompt = [
+      'This is the automatic daily briefing, made without the user in the chat. Do not ask questions.',
+      `Here is what was gathered (null: not connected or failed): ${data}`,
+      'Write the briefing in Markdown with these parts: 1. Today: the schedule in time order (or say it is free). 2. Mail: the emails that matter in the last day, grouped (needs a reply, FYI), one line each with sender and point; skip ads and newsletters. 3. Messages: if messaging apps are connected (Slack, Discord, Telegram, KakaoTalk...), check the last day of messages with the app tools, read only, and summarize what needs the user; otherwise leave this part out. 4. Drafts: for each email that needs a personal reply from the user (at most ' +
+        drafts +
+        '), prepare a reply: Gmail emails with gmail_send (it only makes a card the user approves; reply to the sender, subject "Re: ..."), Naver emails as a draft in the text. Read an email with gmail_read or naver_mail_read before drafting if the snippet is not enough.',
+      'Keep it short and concrete. Never send anything and never make changes.',
+    ].join('\n\n');
+    const r = await run(prompt);
+    const date = new Intl.DateTimeFormat(ko ? 'ko-KR' : 'en-US', { timeZone: s.timeZone, month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+    return { title: ko ? `${date} 브리핑` : `Briefing · ${date}`, ...r };
+  }
+
+  // Drafts: new mail since the last look. The first run only notes what is there.
+  const seen = new Set((await state.get<string[]>('seen')) ?? []);
+  const started = await state.get<boolean>('started');
+  const [mail, naverMail] = await Promise.all([
+    g?.mail ? google.gmailSearch(client!, `newer_than:1d in:inbox is:unread ${gmailQuery} -category:updates`, 10).catch(() => []) : [],
+    n ? naver.naverSearch(n, '', 10).then((l) => l.filter((m) => m.unread)).catch(() => []) : [],
+  ]);
+  const fresh = [...mail.map((m) => ({ key: `g:${m.id}`, src: 'gmail' as const, m })), ...naverMail.map((m) => ({ key: `n:${m.id}`, src: 'naver' as const, m }))].filter(
+    (x) => !seen.has(x.key),
+  );
+  const keep = (keys: string[]) => state.put('seen', [...seen, ...keys].slice(-SEEN_KEEP));
+  if (!started) {
+    await keep(fresh.map((x) => x.key));
+    await state.put('started', true);
+    return null;
+  }
+  if (fresh.length === 0) return null;
+  const countKey = `count:${new Date().toISOString().slice(0, 10)}`;
+  const used = (await state.get<number>(countKey)) ?? 0;
+  const left = s.unlimited ? MAX_DRAFTS_PER_RUN : Math.min(MAX_DRAFTS_PER_RUN, freeDraftsPerDay(env) - used);
+  // Over the free plan's cap: the rest is left for tomorrow's briefing.
+  if (left <= 0) {
+    await keep(fresh.map((x) => x.key));
+    return null;
+  }
+  const batch = fresh.slice(0, left);
+  await keep(batch.map((x) => x.key));
+  const full = await Promise.all(
+    batch.map((x) =>
+      (x.src === 'gmail' ? google.gmailRead(client!, x.m.id) : naver.naverRead(n!, x.m.id))
+        .then((body) => ({ source: x.src, ...body }))
+        .catch(() => ({ source: x.src, ...x.m })),
+    ),
+  );
+  const prompt = [
+    'New emails arrived. This runs automatically, without the user in the chat. Do not ask questions.',
+    `The emails: ${JSON.stringify(full).slice(0, 14_000)}`,
+    'For each email that needs a personal reply from the user, prepare one: Gmail emails with gmail_send (it only makes a card the user approves; reply to the sender, subject "Re: ..."), Naver emails as a draft in your text. Skip newsletters, ads, receipts, notifications and no-reply senders.',
+    'Then write a short note: one line per email (sender, what it is about, whether a draft was made). If none needs a reply, answer exactly NONE.',
+  ].join('\n\n');
+  const r = await run(prompt);
+  await state.put(countKey, used + batch.length);
+  if (r.actions.length === 0 && /^NONE\b/i.test(r.text)) return null;
+  return { title: ko ? `새 메일 ${batch.length}통 · 답장 초안` : `${batch.length} new email${batch.length > 1 ? 's' : ''} · drafts`, ...r };
+}
+auto.setRunner(runAutomation);
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const cors = corsHeaders(request, env);
@@ -1329,6 +1449,11 @@ export default {
       '/connections/naver/disconnect',
       '/sessions',
       '/sessions/delete',
+      '/automation',
+      '/automation/settings',
+      '/automation/run',
+      '/automation/open',
+      '/automation/delete',
     ];
     if (!routes.includes(pathname)) return json({ error: 'not_found' }, 404, cors);
     if (request.headers.get('Origin') && !cors['Access-Control-Allow-Origin']) {
@@ -1428,6 +1553,54 @@ export default {
       const site = typeof body?.site === 'string' ? body.site : '';
       if (!/^[a-z0-9.-]{1,253}$/.test(site)) return json({ error: 'bad_request' }, 400, cors);
       await store.remove(site);
+      return json({ ok: true }, 200, cors);
+    }
+
+    // Daily briefing and new-mail drafts: settings, results, and running one now.
+    if (pathname.startsWith('/automation')) {
+      const who = await whoIs(request, env);
+      const auid = who ? (userOf(who.caller) ?? (localTest(env) ? LOCAL_UID : null)) : null;
+      if (!who || !auid) return json({ error: 'unauthorized' }, 401, cors);
+      const box = auto.automationFor(env, auid);
+      const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+      const plan = { unlimited: who.unlimited, freeDraftsPerDay: freeDraftsPerDay(env) };
+      if (pathname === '/automation') {
+        const [settings, items] = await Promise.all([box.settings(), box.items()]);
+        return json({ settings, items, plan }, 200, cors);
+      }
+      if (pathname === '/automation/settings') {
+        const old = await box.settings();
+        const lang: auto.Lang = body.lang === 'en' ? 'en' : body.lang === 'ko' ? 'ko' : old.lang;
+        let timeZone = old.timeZone;
+        if (typeof body.timeZone === 'string') {
+          try {
+            new Intl.DateTimeFormat('en', { timeZone: body.timeZone });
+            timeZone = body.timeZone;
+          } catch {}
+        }
+        const next: auto.Settings = {
+          briefing: typeof body.briefing === 'boolean' ? body.briefing : old.briefing,
+          drafts: typeof body.drafts === 'boolean' ? body.drafts : old.drafts,
+          lang,
+          timeZone,
+          unlimited: who.unlimited,
+        };
+        return json({ settings: await box.save(auid, next), plan }, 200, cors);
+      }
+      if (pathname === '/automation/run') {
+        const kind = body.kind === 'drafts' ? 'drafts' : body.kind === 'briefing' ? 'briefing' : null;
+        if (!kind) return json({ error: 'bad_request' }, 400, cors);
+        if (!env.NVIDIA_API_KEY) return json({ error: 'not_configured' }, 500, cors);
+        // Keep the plan in step with the account (it may have changed since the settings were saved).
+        const old = await box.settings();
+        if (old.unlimited !== who.unlimited) await box.save(auid, { ...old, unlimited: who.unlimited });
+        const result = await box.runNow(auid, kind);
+        return json({ result, items: await box.items() }, result === 'limit' ? 429 : 200, cors);
+      }
+      const id = typeof body.id === 'string' ? body.id : '';
+      if (!/^[0-9a-f-]{36}$/.test(id)) return json({ error: 'bad_request' }, 400, cors);
+      if (pathname === '/automation/open') await box.markOpened(id);
+      else await box.remove(id);
       return json({ ok: true }, 200, cors);
     }
 
@@ -1625,5 +1798,8 @@ export default {
       const err = errorCode(e);
       return json({ error: err.code }, err.status, cors);
     }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(auto.cron(env, new Date(event.scheduledTime)));
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

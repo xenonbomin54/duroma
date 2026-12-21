@@ -418,3 +418,61 @@ export async function deleteSession(site: string): Promise<boolean> {
     return false;
   }
 }
+
+// ---- Briefings and drafts the agent makes on its own ----
+
+export type AutomationSettings = { briefing: boolean; drafts: boolean; lang: 'en' | 'ko'; timeZone: string; unlimited: boolean };
+export type AutomationItem = {
+  id: string;
+  kind: 'briefing' | 'drafts';
+  title: string;
+  text: string;
+  sources: AgentSource[];
+  actions: PendingAction[];
+  createdAt: number;
+  opened: boolean;
+};
+export type AutomationPlan = { unlimited: boolean; freeDraftsPerDay: number };
+export type AutomationState = { settings: AutomationSettings; items: AutomationItem[]; plan: AutomationPlan };
+
+export async function fetchAutomation(): Promise<AutomationState | null> {
+  if (!AGENT_URL) return null;
+  try {
+    const { ok, data } = await post<AutomationState>('/automation', {});
+    return ok ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAutomation(change: Partial<Pick<AutomationSettings, 'briefing' | 'drafts' | 'lang' | 'timeZone'>>) {
+  try {
+    const { ok, data } = await post<{ settings: AutomationSettings }>('/automation/settings', change);
+    return ok ? data.settings : null;
+  } catch {
+    return null;
+  }
+}
+
+// Runs one now (the free plan: once a day each). Takes a while: the agent reads mail and writes.
+export async function runAutomationNow(kind: 'briefing' | 'drafts') {
+  try {
+    const { ok, data } = await post<{ result: 'ok' | 'empty' | 'limit' | 'busy' | 'failed'; items?: AutomationItem[] }>('/automation/run', { kind });
+    if (!ok && data.error === 'rate_limited') return { result: 'limit' as const, items: null };
+    return { result: data.result ?? ('failed' as const), items: data.items ?? null };
+  } catch {
+    return { result: 'failed' as const, items: null };
+  }
+}
+
+export async function markAutomationOpened(id: string) {
+  await post('/automation/open', { id }).catch(() => {});
+}
+
+export async function deleteAutomationItem(id: string) {
+  try {
+    return (await post('/automation/delete', { id })).ok;
+  } catch {
+    return false;
+  }
+}

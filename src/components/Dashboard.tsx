@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Automation } from '@/components/Automation';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { divider, Group, Pill, Section, TabScreen, ui } from '@/components/kit';
@@ -22,7 +23,7 @@ const clock = (ts: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export function Dashboard() {
+export function Dashboard({ onOpen }: { onOpen: () => void }) {
   const { t } = useT();
   const { profile } = useProfile();
   const { agents, toggleAgent, usage, refreshUsage, available: isAvailable, google } = useWorkspace();
@@ -112,6 +113,8 @@ export function Dashboard() {
           })}
         </View>
       </View>
+
+      <Automation onOpen={onOpen} />
 
       <Section>{t.dashboard.agents}</Section>
       <View style={styles.list}>

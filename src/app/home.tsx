@@ -132,7 +132,7 @@ export default function Home() {
         <ChromeInsets.Provider value={chrome}>
           <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: slide }] }]} {...swipe.panHandlers}>
             {tab === 'home' && <Chat />}
-            {tab === 'dashboard' && <Dashboard />}
+            {tab === 'dashboard' && <Dashboard onOpen={() => setTab('home')} />}
             {tab === 'history' && <History onOpen={() => setTab('home')} />}
             {tab === 'connect' && <Connections />}
             {tab === 'profile' && <Profile />}
