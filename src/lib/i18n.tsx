@@ -34,6 +34,12 @@ const en = {
     language: 'Language',
     close: 'Close menu',
   },
+  recent: {
+    open: 'Recent chats',
+    close: 'Close recent chats',
+    empty: 'No chats yet.',
+    all: 'See all chats',
+  },
   welcome: {
     title: 'Welcome',
     titleBack: 'Welcome back',
@@ -444,6 +450,12 @@ const ko: Strings = {
     connections: '연동',
     language: '언어',
     close: '메뉴 닫기',
+  },
+  recent: {
+    open: '최근 대화',
+    close: '최근 대화 닫기',
+    empty: '아직 대화가 없어요.',
+    all: '대화 기록 전체 보기',
   },
   welcome: {
     title: '환영합니다',

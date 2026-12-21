@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chat } from '@/components/Chat';
 import { ChromeInsets, EdgeBlur } from '@/components/Chrome';
 import { Menu } from '@/components/Menu';
+import { Recent } from '@/components/Recent';
 import { Connections } from '@/components/Connections';
 import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
@@ -91,6 +92,7 @@ export default function Home() {
   );
   const [message, setMessage] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
   const { send, thinking } = useChat();
   const { ready, session, demo } = useAuth();
 
@@ -145,12 +147,26 @@ export default function Home() {
         <EdgeBlur edge="bottom" height={chrome.bottom + 36} />
 
         <View style={[styles.header, { top: headerTop }]}>
-          <Image source={require('../../assets/images/logo-small.svg')} style={styles.headerIcon} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t.recent.open}
+            accessibilityState={{ expanded: recentOpen }}
+            onPress={() => {
+              setMenuOpen(false);
+              setRecentOpen((v) => !v);
+            }}
+            hitSlop={8}
+          >
+            <Image source={require('../../assets/images/logo-small.svg')} style={styles.headerIcon} />
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.common.menu}
             accessibilityState={{ expanded: menuOpen }}
-            onPress={() => setMenuOpen((v) => !v)}
+            onPress={() => {
+              setRecentOpen(false);
+              setMenuOpen((v) => !v);
+            }}
             hitSlop={8}
           >
             <Image source={require('../../assets/icons/menu.svg')} style={styles.headerIcon} />
@@ -213,6 +229,9 @@ export default function Home() {
           </View>
         )}
 
+        {recentOpen && (
+          <Recent top={headerTop + HEADER + 8} onClose={() => setRecentOpen(false)} onHome={() => setTab('home')} onAll={() => setTab('history')} />
+        )}
         {menuOpen && <Menu top={headerTop + HEADER + 8} onClose={() => setMenuOpen(false)} onTab={(k) => setTab(k)} />}
       </View>
 
@@ -226,6 +245,7 @@ export default function Home() {
               accessibilityState={{ selected: tab === item.key }}
               onPress={() => {
                 setMenuOpen(false);
+                setRecentOpen(false);
                 setTab(item.key);
               }}
               hitSlop={12}
