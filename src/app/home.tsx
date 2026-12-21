@@ -13,6 +13,7 @@ import { History } from '@/components/History';
 import { Profile } from '@/components/Profile';
 import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat';
+import { ChatImage, MAX_ATTACH, pickImages } from '@/lib/images';
 import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 
@@ -93,10 +94,27 @@ export default function Home() {
   const { send, thinking } = useChat();
   const { ready, session, demo } = useAuth();
 
+  // Pictures picked for the next message, shown above the composer until it is sent.
+  const [attached, setAttached] = useState<ChatImage[]>([]);
+  const [picking, setPicking] = useState(false);
+  const attach = async () => {
+    if (picking || attached.length >= MAX_ATTACH) return;
+    setPicking(true);
+    try {
+      const more = await pickImages(MAX_ATTACH - attached.length);
+      setAttached((list) => [...list, ...more].slice(0, MAX_ATTACH));
+    } catch (e) {
+      console.warn('photos not picked', e);
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const submit = () => {
-    if (!message.trim() || thinking) return;
-    send(message);
+    if ((!message.trim() && attached.length === 0) || thinking) return;
+    send(message, attached);
     setMessage('');
+    setAttached([]);
   };
 
 
@@ -106,7 +124,8 @@ export default function Home() {
   // Content scrolls under the header and the composer; only the tab bar is solid.
   const headerTop = Math.max(39, insets.top);
   const solidTop = headerTop + HEADER + HEADER_PAD;
-  const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP : 0, swiping };
+  const tray = attached.length > 0 ? TRAY : 0;
+  const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP + tray : 0, swiping };
   return (
     <View style={styles.screen}>
       <View style={styles.column}>
@@ -138,10 +157,37 @@ export default function Home() {
           </Pressable>
         </View>
 
+        {tab === 'home' && attached.length > 0 && (
+          <View style={styles.tray}>
+            {attached.map((img, i) => (
+              <View key={`${i}-${img.uri.length}`} style={styles.thumb}>
+                <Image source={{ uri: img.uri }} style={styles.thumbImage} contentFit="cover" />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t.chat.removeImage}
+                  onPress={() => setAttached((list) => list.filter((_, j) => j !== i))}
+                  hitSlop={8}
+                  style={styles.remove}
+                >
+                  <View style={[styles.removeBar, { transform: [{ rotate: '45deg' }] }]} />
+                  <View style={[styles.removeBar, { transform: [{ rotate: '-45deg' }] }]} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+
         {tab === 'home' && (
           <View style={styles.composer}>
             <View style={styles.field}>
-              <Pressable accessibilityRole="button" accessibilityLabel={t.chat.attach} hitSlop={10} style={styles.plus}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.chat.attach}
+                accessibilityState={{ disabled: picking || attached.length >= MAX_ATTACH }}
+                onPress={attach}
+                hitSlop={10}
+                style={[styles.plus, (picking || attached.length >= MAX_ATTACH) && { opacity: 0.35 }]}
+              >
                 <Image source={require('../../assets/icons/plus.svg')} style={styles.plusIcon} />
               </Pressable>
               <TextInput
@@ -198,6 +244,9 @@ const HEADER = 30;
 const HEADER_PAD = 12;
 const COMPOSER = 52;
 const COMPOSER_GAP = 22;
+// Attached pictures above the composer: thumbnail size and the room they take.
+const THUMB = 56;
+const TRAY = THUMB + 12;
 
 const styles = StyleSheet.create({
   screen: {
@@ -236,6 +285,43 @@ const styles = StyleSheet.create({
     left: 22,
     right: 22,
     flexDirection: 'row',
+  },
+  tray: {
+    position: 'absolute',
+    bottom: COMPOSER_GAP + COMPOSER + 10,
+    left: 22,
+    right: 22,
+    flexDirection: 'row',
+    gap: 10,
+  },
+  thumb: {
+    width: THUMB,
+    height: THUMB,
+  },
+  thumbImage: {
+    width: THUMB,
+    height: THUMB,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.black,
+    backgroundColor: '#F2F2F2',
+  },
+  remove: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.black,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeBar: {
+    position: 'absolute',
+    width: 10,
+    height: 1.5,
+    backgroundColor: colors.white,
   },
   field: {
     flex: 1,

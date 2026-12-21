@@ -10,5 +10,8 @@
   "devDependencies": {
     "typescript": "~6.0.3",
     "wrangler": "^4.176.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
   }
 }

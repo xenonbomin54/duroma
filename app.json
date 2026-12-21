@@ -30,7 +30,15 @@
       "expo-image",
       "expo-web-browser",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Duroma uses your photos so you can attach them to a chat or set a profile photo.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "scheme": "duroma",
     "experiments": {

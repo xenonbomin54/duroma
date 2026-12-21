@@ -65,6 +65,10 @@ type Workspace = {
   refreshUsage: () => void;
   // Google account linked to the agent (null until known or without accounts).
   google: GoogleStatus | null;
+  // Connections in use (the Google account counts as one, each app as one) and the plan's limit
+  // (null: no limit, or not known yet).
+  connectionCount: number;
+  connectionLimit: number | null;
   refreshConnections: () => Promise<void>;
   // Other apps through Composio: whether the Worker offers them, and the ones connected.
   apps: { available: boolean; connected: AppToolkit[] } | null;
@@ -93,10 +97,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
   const [google, setGoogle] = useState<GoogleStatus | null>(null);
   const [apps, setApps] = useState<{ available: boolean; connected: AppToolkit[] } | null>(null);
+  const [connectionLimit, setConnectionLimit] = useState<number | null>(null);
   const refreshConnections = useCallback(async () => {
     if (demo) return;
     const [g, a] = await Promise.all([fetchConnections(), fetchAppConnections()]);
-    if (g) setGoogle(g);
+    if (g) {
+      setGoogle(g.google);
+      setConnectionLimit(g.connectionLimit);
+    }
     if (a) setApps({ available: a.available, connected: a.connected ?? [] });
   }, [demo]);
 
@@ -109,6 +117,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setUsage(null);
     setGoogle(null);
     setApps(null);
+    setConnectionLimit(null);
     if (userId || demo) refreshUsage();
     if (userId) refreshConnections();
     // Only on a change of user, not on every token refresh.
@@ -145,7 +154,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return appsOn && slug ? { ...s, connected: appConnected(slug) } : s;
   });
 
+  const connectionCount = (google?.connected ? 1 : 0) + (apps?.connected.length ?? 0);
+  // Checked here first so the user hears it at once; the Worker checks it too.
+  const full = connectionLimit !== null && connectionCount >= connectionLimit;
+
   const connectApp = async (toolkit: string): Promise<AppResult | null> => {
+    if (full && !appConnected(toolkit)) return 'limit';
     const result = await openAppConnect(toolkit);
     if (result === 'connected') await refreshConnections();
     return result;
@@ -171,6 +185,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toggleService(id);
       return null;
     }
+    // More Google services ride on the Google account already connected.
+    if (full && !google?.connected) return 'limit';
     const result = await connectGoogle();
     if (result === 'connected') await refreshConnections();
     return result;
@@ -187,6 +203,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setUsage,
         refreshUsage,
         google,
+        connectionCount,
+        connectionLimit,
         refreshConnections,
         apps,
         connectApp,

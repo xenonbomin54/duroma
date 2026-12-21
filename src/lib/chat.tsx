@@ -5,6 +5,7 @@ import { AGENT_URL, AgentError, AgentProgress, AgentSource, askAgent, ConnectReq
 import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
+import { ChatImage, signImages, uploadImages } from '@/lib/images';
 import { useWorkspace } from '@/lib/workspace';
 
 // Messages the app sends for the user after they approve cards or connect an app, so the agent
@@ -40,6 +41,8 @@ export type Message = {
   connect?: ConnectRequest[];
   // Emails / events the agent prepared; they only happen once the user approves the card.
   actions?: PendingAction[];
+  // Pictures the user attached.
+  images?: ChatImage[];
   // When it was sent (ms since epoch).
   at: number;
 };
@@ -103,6 +106,7 @@ type MessageRow = {
   sources: AgentSource[] | null;
   connect: ConnectRequest[] | null;
   actions?: PendingAction[] | null;
+  images?: string[] | null;
   failed: boolean;
   created_at: string;
 };
@@ -120,6 +124,8 @@ const fromRow = (c: ConversationRow): Conversation => ({
     sources: m.sources ?? undefined,
     connect: m.connect ?? undefined,
     actions: m.actions ?? undefined,
+    // Shown once their signed links arrive (see the history load).
+    images: m.images?.length ? m.images.map((path) => ({ uri: '', path })) : undefined,
     at: Date.parse(m.created_at),
   })),
 });
@@ -135,7 +141,7 @@ type Chat = {
   thinking: boolean;
   // The answer being written in the open conversation: text so far, or the tool in use.
   live: AgentProgress | null;
-  send: (text: string) => void;
+  send: (text: string, images?: ChatImage[]) => void;
   open: (id: string) => void;
   startNew: () => void;
   // Approve (run) or cancel a card the agent prepared. Once every card in the message is decided,
@@ -149,7 +155,7 @@ const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
-  const { services, agents, setUsage, refreshUsage, google, apps, connect, connectApp } = useWorkspace();
+  const { services, agents, setUsage, refreshUsage, google, apps, connect, connectApp, connectionLimit } = useWorkspace();
   const { demo, session } = useAuth();
   const userId = session?.user.id ?? null;
   // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
@@ -200,6 +206,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setCurrentId(list.find((c) => c.id === remembered)?.id ?? list[0]?.id ?? null);
       }
       setLoaded(true);
+      // Saved pictures are private: get links to show (and send) them.
+      const paths = list.flatMap((c) => c.messages.flatMap((m) => (m.images ?? []).map((img) => img.path!)));
+      signImages(paths).then((links) => {
+        if (cancelled || Object.keys(links).length === 0) return;
+        const fill = (m: Message) =>
+          m.images ? { ...m, images: m.images.map((img) => (img.path && !img.uri && links[img.path] ? { ...img, uri: links[img.path] } : img)) } : m;
+        setConversations((all) => all.map((c) => ({ ...c, messages: c.messages.map(fill) })));
+      });
     });
     return () => {
       cancelled = true;
@@ -243,7 +257,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const db = supabase;
       const at = new Date(message.at).toISOString();
       const after = created.current.get(id) ?? Promise.resolve();
-      Promise.resolve(after).then(() => {
+      // Pictures are uploaded first; the row keeps their paths.
+      const uploaded = message.images?.length ? uploadImages(userId!, message.id, message.images) : Promise.resolve(null);
+      Promise.all([after, uploaded]).then(([, paths]) => {
         save(
           'message',
           db.from('messages').insert({
@@ -255,6 +271,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             connect: message.connect ?? null,
             // Only sent when there are actions, so chat keeps saving before the actions migration is run.
             ...(message.actions ? { actions: message.actions } : {}),
+            ...(paths?.length ? { images: paths } : {}),
             failed: !!message.failed,
             created_at: at,
           }),
@@ -264,17 +281,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const send = (raw: string) => ask(currentId, raw);
+  const send = (raw: string, images?: ChatImage[]) => ask(currentId, raw, images);
 
-  // Sends `raw` as the user's message in conversation `into` (a new one when null) and gets the answer.
-  const ask = (into: string | null, raw: string) => {
+  // Sends `raw` (and any pictures) as the user's message in conversation `into` (a new one when null)
+  // and gets the answer.
+  const ask = (into: string | null, raw: string, images: ChatImage[] = []) => {
     const text = raw.trim();
-    if (!text || thinking) return;
+    if ((!text && images.length === 0) || thinking) return;
 
     let id = into;
     if (!id) {
       id = nextId();
-      const title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+      const title = !text ? t.chat.imageTitle : text.length > 40 ? `${text.slice(0, 40)}…` : text;
       setConversations((list) => [{ id: id!, title, updatedAt: Date.now(), messages: [] }, ...list]);
       select(id);
       if (persist && supabase) {
@@ -290,7 +308,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     }
     const target = id;
-    append(target, { id: nextId(), from: 'me', text, at: Date.now() });
+    append(target, { id: nextId(), from: 'me', text, ...(images.length > 0 ? { images } : {}), at: Date.now() });
     setThinking(true);
 
     if (!AGENT_URL) {
@@ -302,10 +320,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
 
     const earlier = conversations.find((c) => c.id === target)?.messages ?? [];
-    const history = [...earlier.filter((m) => !m.failed), { from: 'me' as const, text }].map((m) => ({
-      role: m.from === 'me' ? ('user' as const) : ('agent' as const),
-      text: m.text,
-    }));
+    const history = [...earlier.filter((m) => !m.failed), { from: 'me' as const, text, images }].map((m) => {
+      const pics = (m.images ?? []).map((img) => img.uri).filter(Boolean);
+      return {
+        role: m.from === 'me' ? ('user' as const) : ('agent' as const),
+        // A picture whose link didn't load is still mentioned, so the turn is never empty.
+        text: m.text || (pics.length === 0 && m.images?.length ? '[image]' : ''),
+        ...(pics.length > 0 ? { images: pics } : {}),
+      };
+    });
     const serviceList = services.map((s) => ({ id: s.id, name: s.name, connected: s.connected }));
 
     const on = (id: string) => agents.find((a) => a.id === id)?.running ?? true;
@@ -419,6 +442,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (result === null) return;
     clearResume();
     if (result === 'connected') resumeAfter(conversation, name);
+    // Shown in the chat as a notice (not sent to the agent): the free plan's connections are all in use.
+    if (result === 'limit') {
+      append(conversation, { id: nextId(), from: 'agent', text: t.connections.limitReached(connectionLimit), failed: true, at: Date.now() });
+    }
   };
 
   // Back from a connect page on the web: once the connection shows up, resume that conversation.

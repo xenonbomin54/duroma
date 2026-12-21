@@ -6,7 +6,15 @@ import type { Lang } from '@/lib/i18n';
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
 export const AGENT_URL = process.env.EXPO_PUBLIC_AGENT_URL?.replace(/\/+$/, '') ?? '';
 
-export type AgentErrorCode = 'network' | 'timeout' | 'rate_limited' | 'daily_limit' | 'blocked' | 'unauthorized' | 'failed';
+export type AgentErrorCode =
+  | 'network'
+  | 'timeout'
+  | 'rate_limited'
+  | 'daily_limit'
+  | 'blocked'
+  | 'unauthorized'
+  | 'images_unavailable'
+  | 'failed';
 
 export class AgentError extends Error {
   constructor(public code: AgentErrorCode) {
@@ -18,11 +26,15 @@ export class AgentError extends Error {
 const MAX_MESSAGES = 30;
 const MAX_TOTAL = 20000;
 const MAX_TEXT = 4000;
+// Pictures sent along: from the most recent messages that have some, newest first.
+const MAX_IMAGES = 4;
+const IMAGE_TURNS = 2;
 // Up to three web searches plus four model calls; allow more than a plain model call.
 // The Worker may make several model calls (up to 50 s each) for one answer.
 const TIMEOUT_MS = 150_000;
 
-export type AgentTurn = { role: 'user' | 'agent'; text: string };
+// `images`: pictures attached to a user message (data: URLs or signed links).
+export type AgentTurn = { role: 'user' | 'agent'; text: string; images?: string[] };
 export type AgentService = { id: string; name: string; connected: boolean };
 export type AgentSource = { title: string; url: string };
 // `service`: an app service id, or app:<toolkit> for one of the other apps (with its name and logo).
@@ -77,6 +89,13 @@ async function authHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+// The free plan's connections are all in use; the user has to disconnect one first.
+export class ConnectionLimitError extends Error {
+  constructor(public limit: number) {
+    super('connection_limit');
+  }
+}
+
 async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
   const res = await fetch(`${AGENT_URL}${path}`, {
     method: 'POST',
@@ -86,13 +105,15 @@ async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; data
   return { ok: res.ok, data: (await res.json().catch(() => ({}))) as T & { error?: string } };
 }
 
-export async function fetchConnections(): Promise<GoogleStatus | null> {
+// `connectionLimit`: how many connections the account may have (null: no limit).
+export async function fetchConnections(): Promise<{ google: GoogleStatus; connectionLimit: number | null } | null> {
   if (!AGENT_URL) return null;
   try {
     const res = await fetch(`${AGENT_URL}/connections`, { headers: await authHeaders() });
     if (!res.ok) return null;
-    const data = (await res.json()) as { google?: GoogleStatus };
-    return data.google ?? null;
+    const data = (await res.json()) as { google?: GoogleStatus; connectionLimit?: number | null };
+    if (!data.google) return null;
+    return { google: data.google, connectionLimit: typeof data.connectionLimit === 'number' ? data.connectionLimit : null };
   } catch {
     return null;
   }
@@ -100,7 +121,8 @@ export async function fetchConnections(): Promise<GoogleStatus | null> {
 
 // The Google consent page to open; it returns to `returnTo` with ?google=connected|cancelled|error.
 export async function googleConnectUrl(returnTo: string): Promise<string> {
-  const { ok, data } = await post<{ url?: string }>('/oauth/google/start', { returnTo });
+  const { ok, data } = await post<{ url?: string; limit?: number }>('/oauth/google/start', { returnTo });
+  if (data.error === 'connection_limit') throw new ConnectionLimitError(data.limit ?? 0);
   if (!ok || !data.url) throw new AgentError('failed');
   return data.url;
 }
@@ -147,7 +169,8 @@ export async function fetchAppConnections() {
 
 // The app's connect page; it returns to `returnTo` with ?app=<toolkit>&result=connected|cancelled|error.
 export async function appConnectUrl(toolkit: string, returnTo: string): Promise<string> {
-  const { ok, data } = await post<{ url?: string }>('/apps/connect', { toolkit, returnTo });
+  const { ok, data } = await post<{ url?: string; limit?: number }>('/apps/connect', { toolkit, returnTo });
+  if (data.error === 'connection_limit') throw new ConnectionLimitError(data.limit ?? 0);
   if (!ok || !data.url) throw new AgentError('failed');
   return data.url;
 }
@@ -194,6 +217,20 @@ function trim(history: AgentTurn[]) {
   }
   // The model API expects the conversation to open with the user.
   while (kept.length > 0 && kept[0].role !== 'user') kept.shift();
+  // Only the latest pictures go along; older ones become a mention, so follow-ups stay cheap.
+  let images = 0;
+  let turns = 0;
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const pics = kept[i].images ?? [];
+    if (pics.length === 0) continue;
+    const room = turns < IMAGE_TURNS ? Math.max(0, MAX_IMAGES - images) : 0;
+    const sent = pics.slice(0, room);
+    turns++;
+    images += sent.length;
+    const dropped = pics.length - sent.length;
+    const text = dropped > 0 ? [kept[i].text, `[${dropped} image${dropped > 1 ? 's' : ''} attached earlier]`].filter(Boolean).join('\n') : kept[i].text;
+    kept[i] = sent.length > 0 ? { ...kept[i], text, images: sent } : { role: kept[i].role, text };
+  }
   return kept;
 }
 
@@ -215,6 +252,7 @@ function toError(code: string | undefined, status: number) {
   if (code === 'rate_limited') return new AgentError('rate_limited');
   if (code === 'daily_limit') return new AgentError('daily_limit');
   if (code === 'blocked') return new AgentError('blocked');
+  if (code === 'images_unavailable') return new AgentError('images_unavailable');
   if (status === 401) return new AgentError('unauthorized');
   return new AgentError('failed');
 }

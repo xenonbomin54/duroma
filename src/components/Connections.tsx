@@ -15,18 +15,22 @@ type Notice = { text: string; error: boolean } | null;
 
 export function Connections() {
   const { t } = useT();
-  const { services, google, apps, connect, disconnect, connectApp, disconnectApp, refreshConnections } = useWorkspace();
+  const { services, google, apps, connectionCount, connectionLimit, connect, disconnect, connectApp, disconnectApp, refreshConnections } =
+    useWorkspace();
   const params = useLocalSearchParams<{ google?: string; app?: string; result?: string }>();
   const [busy, setBusy] = useState<string | null>(null);
 
   // Coming back from a connect page on the web: ?google=connected or ?app=slack&result=connected
+  const limitNotice = { text: t.connections.limitReached(connectionLimit), error: true };
   const appNotice = (name: string, result: string | null): Notice => {
     const r = asAppResult(result);
+    if (r === 'limit') return limitNotice;
     return r ? { text: t.connections.appResult[r](name), error: r !== 'connected' } : null;
   };
   const [notice, setNotice] = useState<Notice>(() => {
     if (params.app) return appNotice(params.app, params.result ?? 'error');
     const g = asGoogleResult(params.google);
+    if (g === 'limit') return limitNotice;
     return g ? { text: t.connections.result[g], error: g !== 'connected' } : null;
   });
 
@@ -88,6 +92,7 @@ export function Connections() {
       if (s.connected) return disconnect(s.id);
       const result = await connect(s.id);
       if (!result) return;
+      if (result === 'limit') return limitNotice;
       if (appServices[s.id] && apps?.available) return appNotice(s.name, result);
       const text = t.connections.result[result as keyof typeof t.connections.result] ?? t.connections.result.error;
       return { text, error: result !== 'connected' };
@@ -169,6 +174,9 @@ export function Connections() {
   return (
     <TabScreen title={t.connections.title} caption={t.connections.caption(connected.length + otherConnected.length, total)}>
       {notice && <Text style={[styles.notice, notice.error && styles.noticeError]}>{notice.text}</Text>}
+      {connectionLimit !== null && (
+        <Text style={[ui.small, connectionCount >= connectionLimit && styles.full]}>{t.connections.plan(connectionCount, connectionLimit)}</Text>
+      )}
       {google?.available && <Text style={ui.small}>{t.connections.googleNote}</Text>}
       {connected.length + otherConnected.length > 0 && (
         <>
@@ -226,6 +234,10 @@ const styles = StyleSheet.create({
   },
   noticeError: {
     color: colors.error,
+  },
+  // All of the free plan's connections are in use.
+  full: {
+    color: colors.black,
   },
   row: {
     height: 64,

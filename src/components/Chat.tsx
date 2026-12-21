@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
-import { useEffect, useRef } from 'react';
-import { Animated, Easing, Linking, Platform, Pressable, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Linking, Modal, Platform, Pressable, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
@@ -18,6 +18,8 @@ export function Chat() {
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
   const messages = current?.messages ?? [];
+  // A picture opened full screen.
+  const [viewing, setViewing] = useState<string | null>(null);
 
   useEffect(() => {
     scroll.current?.scrollToEnd({ animated: true });
@@ -61,8 +63,32 @@ export function Chat() {
             {noteLine(m)}
           </Text>
         ) : m.from === 'me' ? (
-          <View key={m.id} style={styles.mine}>
-            <Text style={styles.mineText}>{m.text}</Text>
+          <View key={m.id} style={styles.mineGroup}>
+            {m.images?.length ? (
+              <View style={styles.photos}>
+                {m.images.map((img, i) => (
+                  <Pressable
+                    key={img.path ?? i}
+                    accessibilityRole="imagebutton"
+                    accessibilityLabel={t.chat.openImage}
+                    disabled={!img.uri}
+                    onPress={() => setViewing(img.uri)}
+                  >
+                    <Image
+                      source={img.uri ? { uri: img.uri } : undefined}
+                      style={m.images!.length === 1 ? styles.photoSingle : styles.photo}
+                      contentFit="cover"
+                      transition={150}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {m.text ? (
+              <View style={styles.mine}>
+                <Text style={styles.mineText}>{m.text}</Text>
+              </View>
+            ) : null}
           </View>
         ) : (
           <View key={m.id} style={styles.theirs}>
@@ -141,6 +167,11 @@ export function Chat() {
           )}
         </View>
       )}
+      <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t.chat.closeImage} style={styles.viewer} onPress={() => setViewing(null)}>
+          {viewing ? <Image source={{ uri: viewing }} style={styles.viewerImage} contentFit="contain" /> : null}
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
@@ -213,9 +244,47 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
     gap: 16,
   },
-  mine: {
+  mineGroup: {
     alignSelf: 'flex-end',
+    alignItems: 'flex-end',
     maxWidth: '80%',
+    gap: 6,
+  },
+  photos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  photo: {
+    width: 104,
+    height: 104,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: colors.black,
+    backgroundColor: '#F2F2F2',
+  },
+  photoSingle: {
+    width: 200,
+    height: 200,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: colors.black,
+    backgroundColor: '#F2F2F2',
+  },
+  viewer: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  mine: {
+    maxWidth: '100%',
     backgroundColor: colors.black,
     borderRadius: 20,
     borderBottomRightRadius: 4,

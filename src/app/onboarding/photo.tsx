@@ -1,11 +1,11 @@
 import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet } from 'react-native';
 import { Text } from '@/components/Text';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';
+import { pickProfilePhoto } from '@/lib/images';
 import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
@@ -14,13 +14,8 @@ export default function Photo() {
   const { profile, update } = useProfile();
 
   const pick = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8,
-    });
-    if (!result.canceled) update({ photoUri: result.assets[0].uri });
+    const photoUri = await pickProfilePhoto();
+    if (photoUri) update({ photoUri });
   };
 
   return (

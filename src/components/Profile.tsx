@@ -1,6 +1,4 @@
 import { Image } from 'expo-image';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -9,6 +7,7 @@ import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
 import type { Quota } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
+import { pickProfilePhoto } from '@/lib/images';
 import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
 import { useWorkspace } from '@/lib/workspace';
@@ -36,17 +35,8 @@ export function Profile() {
   const purposeIndex = Math.max(0, purposes.indexOf(profile.purpose));
 
   const pickPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8,
-    });
-    if (result.canceled) return;
-    // Shrunk to a small JPEG kept as a data URI, so it can be stored and survives a restart.
-    const image = await ImageManipulator.manipulate(result.assets[0].uri).resize({ width: 256 }).renderAsync();
-    const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.75, base64: true });
-    update({ photoUri: saved.base64 ? `data:image/jpeg;base64,${saved.base64}` : saved.uri });
+    const photoUri = await pickProfilePhoto();
+    if (photoUri) update({ photoUri });
   };
 
   return (

@@ -1,11 +1,48 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "web", "runtimeExecutable": "npx", "runtimeArgs": ["expo", "start", "--web", "--port", "8081"], "port": 8081 },
+    {
+      "name": "web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "expo",
+        "start",
+        "--web",
+        "--port",
+        "8081"
+      ],
+      "port": 8081
+    },
     {
       "name": "web-demo",
       "runtimeExecutable": "env",
-      "runtimeArgs": ["EXPO_PUBLIC_SUPABASE_URL=", "EXPO_PUBLIC_SUPABASE_KEY=", "EXPO_PUBLIC_AGENT_URL=", "npx", "expo", "start", "--web", "--port", "8082"],
+      "runtimeArgs": [
+        "EXPO_PUBLIC_SUPABASE_URL=",
+        "EXPO_PUBLIC_SUPABASE_KEY=",
+        "EXPO_PUBLIC_AGENT_URL=",
+        "npx",
+        "expo",
+        "start",
+        "--web",
+        "--port",
+        "8082"
+      ],
+      "port": 8082
+    },
+    {
+      "name": "web-demo-agent",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "EXPO_PUBLIC_SUPABASE_URL=",
+        "EXPO_PUBLIC_SUPABASE_KEY=",
+        "EXPO_PUBLIC_AGENT_URL=http://localhost:8787",
+        "npx",
+        "expo",
+        "start",
+        "--web",
+        "--port",
+        "8082"
+      ],
       "port": 8082
     }
   ]

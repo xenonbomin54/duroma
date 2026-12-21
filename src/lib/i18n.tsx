@@ -118,7 +118,11 @@ const en = {
     suggestions: ['Summarize my inbox', 'Plan my day', 'What is on my calendar?', 'Review my latest pull request'],
     placeholder: 'Ask duroma anything',
     message: 'Message',
-    attach: 'Attach',
+    attach: 'Attach photos',
+    imageTitle: 'Photo',
+    removeImage: 'Remove photo',
+    openImage: 'Open photo',
+    closeImage: 'Close',
     send: 'Send',
     working: 'Working on it…',
     workingLabel: 'Agent is working',
@@ -142,7 +146,9 @@ const en = {
                     ? 'Looking through your apps…'
                     : tool === 'apps_run'
                       ? 'Working in your app…'
-                      : 'Working on it…',
+                      : tool === 'vision_fallback'
+                        ? 'Reading your photo…'
+                        : 'Working on it…',
     sources: 'Sources',
     connectTitle: (service: string) => `Connect ${service}`,
     connectAction: 'Connect',
@@ -179,6 +185,7 @@ const en = {
       daily_limit: 'You’ve used today’s free messages. They reset at midnight UTC; see Profile for your usage.',
       blocked: 'I can’t help with that request.',
       unauthorized: 'Your session has ended. Sign in again to keep chatting.',
+      images_unavailable: 'Photos can’t be read right now (the AI provider’s image check is down). Try the photo again in a little while; text messages still work.',
       failed: 'Something went wrong on the agent server. Please try again.',
     },
   },
@@ -256,6 +263,9 @@ const en = {
     connect: 'Connect',
     working: 'Wait…',
     googleNote: 'Google services connect and disconnect together.',
+    plan: (used: number, limit: number) => `Free plan: ${Math.min(used, limit)} of ${limit} connections used. Your Google account counts as one.`,
+    limitReached: (limit: number | null) =>
+      `The free plan allows ${limit ?? 'a few'} connections. Disconnect one to add another.`,
     moreApps: 'More apps',
     searchApps: 'Search apps',
     noApps: 'No apps found.',
@@ -430,7 +440,11 @@ const ko: Strings = {
     suggestions: ['받은 메일 요약해줘', '오늘 일정 짜줘', '이번 주 일정 알려줘', '최근 PR 리뷰해줘'],
     placeholder: 'duroma에게 무엇이든 물어보세요',
     message: '메시지',
-    attach: '첨부',
+    attach: '사진 첨부',
+    imageTitle: '사진',
+    removeImage: '사진 빼기',
+    openImage: '사진 크게 보기',
+    closeImage: '닫기',
     send: '보내기',
     working: '작업 중…',
     workingLabel: '에이전트가 작업 중입니다',
@@ -453,7 +467,9 @@ const ko: Strings = {
                     ? '앱에서 찾는 중…'
                     : tool === 'apps_run'
                       ? '앱에서 실행 중…'
-                      : '작업 중…',
+                      : tool === 'vision_fallback'
+                        ? '사진 읽는 중…'
+                        : '작업 중…',
     sources: '출처',
     connectTitle: (service: string) => `${service} 연결이 필요해요`,
     connectAction: '연결하기',
@@ -490,6 +506,7 @@ const ko: Strings = {
       daily_limit: '오늘 무료 메시지를 다 썼어요. 프로필에서 사용량과 초기화 시간을 볼 수 있어요.',
       blocked: '그 요청은 도와드릴 수 없어요.',
       unauthorized: '로그인이 만료됐어요. 다시 로그인해 주세요.',
+      images_unavailable: '지금은 사진을 읽을 수 없어요(AI 제공사의 이미지 검사 기능이 멈춰 있어요). 잠시 뒤 사진을 다시 보내 주세요. 글로 된 메시지는 그대로 쓸 수 있어요.',
       failed: '에이전트 서버에 문제가 생겼어요. 다시 시도해 주세요.',
     },
   },
@@ -567,6 +584,9 @@ const ko: Strings = {
     connect: '연결',
     working: '잠시만요…',
     googleNote: 'Google 서비스는 한 번에 연결되고, 해제도 같이 돼요.',
+    plan: (used: number, limit: number) => `무료 플랜: 연결 ${Math.min(used, limit)}/${limit}개 사용 중 (Google 계정은 1개로 계산)`,
+    limitReached: (limit: number | null) =>
+      `무료 플랜은 연결을 ${limit ?? '정해진 수'}개까지 쓸 수 있어요. 하나를 해제한 뒤 다시 연결해 주세요.`,
     moreApps: '더 많은 앱',
     searchApps: '앱 검색',
     noApps: '찾는 앱이 없어요.',
