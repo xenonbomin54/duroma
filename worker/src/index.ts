@@ -397,7 +397,9 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
   const origin = request.headers.get('Origin');
   if (!origin) return {};
   const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim());
-  if (!allowed.includes('*') && !allowed.includes(origin)) return {};
+  // "http://localhost:*": the app's dev server on any port (Expo moves to the next free one).
+  const localDev = allowed.includes('http://localhost:*') && /^http:\/\/localhost:\d{2,5}$/.test(origin);
+  if (!allowed.includes('*') && !allowed.includes(origin) && !localDev) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
