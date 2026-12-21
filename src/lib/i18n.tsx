@@ -148,7 +148,17 @@ const en = {
                       ? 'Working in your app…'
                       : tool === 'vision_fallback'
                         ? 'Reading your photo…'
-                        : 'Working on it…',
+                        : tool === 'browser_open'
+                          ? query
+                            ? `Opening ${query}…`
+                            : 'Opening the website…'
+                          : tool === 'browser_click'
+                            ? 'Clicking on the website…'
+                            : tool === 'browser_type' || tool === 'browser_select'
+                              ? 'Filling in on the website…'
+                              : tool.startsWith('browser_')
+                                ? 'Looking through the website…'
+                                : 'Working on it…',
     sources: 'Sources',
     connectTitle: (service: string) => `Connect ${service}`,
     connectAction: 'Connect',
@@ -469,7 +479,17 @@ const ko: Strings = {
                       ? '앱에서 실행 중…'
                       : tool === 'vision_fallback'
                         ? '사진 읽는 중…'
-                        : '작업 중…',
+                        : tool === 'browser_open'
+                          ? query
+                            ? `${query} 여는 중…`
+                            : '웹사이트 여는 중…'
+                          : tool === 'browser_click'
+                            ? '웹사이트에서 누르는 중…'
+                            : tool === 'browser_type' || tool === 'browser_select'
+                              ? '웹사이트에 입력하는 중…'
+                              : tool.startsWith('browser_')
+                                ? '웹사이트 살펴보는 중…'
+                                : '작업 중…',
     sources: '출처',
     connectTitle: (service: string) => `${service} 연결이 필요해요`,
     connectAction: '연결하기',
