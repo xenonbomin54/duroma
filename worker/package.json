@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
-    "@cloudflare/puppeteer": "^3.0.0"
+    "@cloudflare/puppeteer": "^3.0.0",
+    "postal-mime": "^4.2.1"
   }
 }

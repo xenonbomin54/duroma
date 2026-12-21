@@ -6,6 +6,7 @@ import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
 import { Markdown } from '@/components/Markdown';
+import { NaverConnect } from '@/components/NaverConnect';
 import { SecureAsk } from '@/components/SecureAsk';
 import { isNote, noteLine, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
@@ -14,7 +15,9 @@ import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
-  const { loaded, current, thinking, live, send, decide, connectFor } = useChat();
+  const { loaded, current, thinking, live, send, decide, connectFor, connectedFor } = useChat();
+  // The chat card whose Naver Mail form is open.
+  const [naverForm, setNaverForm] = useState<string | null>(null);
   const { services, apps } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
@@ -108,6 +111,19 @@ export function Chat() {
                   ? { id: slug, name: c.name ?? slug, connected: !!apps?.connected.some((x) => x.slug === slug) }
                   : services.find((s) => s.id === c.service);
                 if (!service) return null;
+                const formKey = `${m.id}:${c.service}`;
+                if (c.service === 'naver' && naverForm === formKey && !service.connected) {
+                  return (
+                    <NaverConnect
+                      key={c.service}
+                      onCancel={() => setNaverForm(null)}
+                      onDone={() => {
+                        setNaverForm(null);
+                        connectedFor(service.name);
+                      }}
+                    />
+                  );
+                }
                 return (
                   <View key={c.service} style={[ui.box, styles.connect]}>
                     <View style={styles.connectText}>
@@ -122,7 +138,9 @@ export function Chat() {
                       onPress={() => {
                         // Errors show in the Connections tab; here the card just stays as it is.
                         // Once it is connected the agent carries on with the request by itself.
-                        if (!service.connected) connectFor(c.service, service.name).catch(() => {});
+                        if (service.connected) return;
+                        if (c.service === 'naver') setNaverForm(formKey);
+                        else connectFor(c.service, service.name).catch(() => {});
                       }}
                     />
                   </View>

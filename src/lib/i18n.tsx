@@ -303,6 +303,22 @@ const en = {
     limitReached: (limit: number | null) =>
       `The free plan allows ${limit ?? 'a few'} connections. Disconnect one to add another.`,
     moreApps: 'More apps',
+    naver: {
+      title: 'Connect Naver Mail',
+      steps: [
+        'In Naver Mail, open Settings → POP3/IMAP and turn on IMAP/SMTP.',
+        'If you use 2-step verification, create an app password in your Naver ID’s security settings and use it below.',
+      ],
+      user: 'Naver ID',
+      password: 'Password or app password',
+      note: 'Checked with Naver, then kept encrypted on the agent server. Read only: duroma can’t send or delete mail.',
+      connect: 'Connect',
+      cancel: 'Cancel',
+      working: 'Checking with Naver…',
+      login: 'Naver refused the login. Check the ID and password, and that IMAP is on.',
+      failed: 'Naver couldn’t be reached. Try again.',
+      done: (email: string) => `Naver Mail connected (${email}).`,
+    },
     logins: {
       title: 'Saved website logins',
       note: 'The agent uses these to sign in when it browses for you. Passwords are encrypted and never shown to the AI.',
@@ -329,6 +345,7 @@ const en = {
       calendar: 'See and plan events',
       drive: 'Search and read your files',
       contacts: 'Find people’s email addresses',
+      naver: 'Read your Naver Mail',
       slack: 'Read channels and send messages',
       notion: 'Read and write pages',
       github: 'Review pull requests',
@@ -666,6 +683,22 @@ const ko: Strings = {
     limitReached: (limit: number | null) =>
       `무료 플랜은 연결을 ${limit ?? '정해진 수'}개까지 쓸 수 있어요. 하나를 해제한 뒤 다시 연결해 주세요.`,
     moreApps: '더 많은 앱',
+    naver: {
+      title: '네이버 메일 연결',
+      steps: [
+        '네이버 메일 → 환경설정 → POP3/IMAP 설정에서 IMAP/SMTP 사용을 켜 주세요.',
+        '2단계 인증을 쓰면 네이버 내정보 → 보안설정에서 애플리케이션 비밀번호를 만들어 아래에 넣어 주세요.',
+      ],
+      user: '네이버 아이디',
+      password: '비밀번호 또는 애플리케이션 비밀번호',
+      note: '네이버에 확인한 뒤 에이전트 서버에 암호화해서 보관해요. 읽기만 해요: 메일을 보내거나 지우지 않아요.',
+      connect: '연결',
+      cancel: '취소',
+      working: '네이버에 확인하는 중…',
+      login: '네이버가 로그인을 거부했어요. 아이디·비밀번호와 IMAP 사용 설정을 확인해 주세요.',
+      failed: '네이버에 연결하지 못했어요. 다시 시도해 주세요.',
+      done: (email: string) => `네이버 메일을 연결했어요 (${email}).`,
+    },
     logins: {
       title: '저장된 웹사이트 로그인',
       note: '에이전트가 대신 웹사이트를 쓸 때 이 정보로 로그인해요. 비밀번호는 암호화되어 있고 AI에게 보이지 않아요.',
@@ -692,6 +725,7 @@ const ko: Strings = {
       calendar: '일정 확인 및 계획',
       drive: '파일 검색 및 읽기',
       contacts: '이메일 주소 찾기',
+      naver: '네이버 메일 읽기',
       slack: '채널 읽기 및 메시지 보내기',
       notion: '페이지 읽기 및 쓰기',
       github: 'PR 리뷰',

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
 import { Pill, Section, TabScreen, ui } from '@/components/kit';
+import { NaverConnect } from '@/components/NaverConnect';
 import { SavedLogins } from '@/components/SavedLogins';
 import { AppToolkit, fetchAppCatalog } from '@/lib/agent';
 import { asAppResult } from '@/lib/apps';
@@ -16,10 +17,12 @@ type Notice = { text: string; error: boolean } | null;
 
 export function Connections() {
   const { t } = useT();
-  const { services, google, apps, connectionCount, connectionLimit, connect, disconnect, connectApp, disconnectApp, refreshConnections } =
+  const { services, google, naver, apps, connectionCount, connectionLimit, connect, disconnect, connectApp, disconnectApp, refreshConnections } =
     useWorkspace();
   const params = useLocalSearchParams<{ google?: string; app?: string; result?: string }>();
   const [busy, setBusy] = useState<string | null>(null);
+  // The Naver Mail form is open.
+  const [naverForm, setNaverForm] = useState(false);
 
   // Coming back from a connect page on the web: ?google=connected or ?app=slack&result=connected
   const limitNotice = { text: t.connections.limitReached(connectionLimit), error: true };
@@ -91,6 +94,11 @@ export function Connections() {
   const pressService = (s: Service) =>
     run(s.id, async () => {
       if (s.connected) return disconnect(s.id);
+      if (s.id === 'naver' && naver?.available) {
+        if (connectionLimit !== null && connectionCount >= connectionLimit) return limitNotice;
+        setNaverForm((open) => !open);
+        return;
+      }
       const result = await connect(s.id);
       if (!result) return;
       if (result === 'limit') return limitNotice;
@@ -121,21 +129,36 @@ export function Connections() {
     );
 
   const serviceRow = (s: Service) => (
-    <View key={s.id} style={[ui.box, styles.row]}>
-      {badge(s.name, s.connected, apps?.connected.find((a) => a.slug === appServices[s.id])?.logo)}
-      <View style={styles.text}>
-        <Text style={ui.strong}>{s.name}</Text>
-        <Text style={ui.small} numberOfLines={1}>
-          {isGoogle(s) && s.connected && google?.email ? google.email : t.connections.details[s.id]}
-        </Text>
+    <View key={s.id} style={styles.list}>
+      <View style={[ui.box, styles.row]}>
+        {badge(s.name, s.connected, apps?.connected.find((a) => a.slug === appServices[s.id])?.logo)}
+        <View style={styles.text}>
+          <Text style={ui.strong}>{s.name}</Text>
+          <Text style={ui.small} numberOfLines={1}>
+            {isGoogle(s) && s.connected && google?.email
+              ? google.email
+              : s.id === 'naver' && s.connected && naver?.email
+                ? naver.email
+                : t.connections.details[s.id]}
+          </Text>
+        </View>
+        <Pill
+          on={s.connected}
+          role={isGoogle(s) || isApp(s) || s.id === 'naver' ? 'button' : 'switch'}
+          label={busy === s.id ? t.connections.working : s.connected ? t.connections.connected : t.connections.connect}
+          accessibilityLabel={s.name}
+          onPress={() => pressService(s)}
+        />
       </View>
-      <Pill
-        on={s.connected}
-        role={isGoogle(s) || isApp(s) ? 'button' : 'switch'}
-        label={busy === s.id ? t.connections.working : s.connected ? t.connections.connected : t.connections.connect}
-        accessibilityLabel={s.name}
-        onPress={() => pressService(s)}
-      />
+      {s.id === 'naver' && naverForm && !s.connected ? (
+        <NaverConnect
+          onCancel={() => setNaverForm(false)}
+          onDone={(email) => {
+            setNaverForm(false);
+            setNotice({ text: t.connections.naver.done(email), error: false });
+          }}
+        />
+      ) : null}
     </View>
   );
 

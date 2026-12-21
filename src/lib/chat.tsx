@@ -149,6 +149,8 @@ type Chat = {
   decide: (messageId: string, actionId: string, approve: boolean) => Promise<void>;
   // Connects a service or app (app:<toolkit>) the agent asked for, then lets the agent carry on.
   connectFor: (service: string, name: string) => Promise<void>;
+  // A service connected from its own form in the chat (Naver Mail): the agent carries on.
+  connectedFor: (name: string) => void;
 };
 
 const ChatContext = createContext<Chat | null>(null);
@@ -432,6 +434,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const resumeAfter = (conversation: string, name: string) =>
     ask(conversation, `${NOTE}✓ ${t.chat.connectedNote(name)}\nI connected ${name}. Continue with my request.`);
 
+  const connectedFor = (name: string) => {
+    if (currentId) resumeAfter(currentId, name);
+  };
+
   const connectFor = async (service: string, name: string) => {
     const conversation = currentId;
     if (!conversation) return;
@@ -476,6 +482,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         startNew: () => select(null),
         decide,
         connectFor,
+        connectedFor,
       }}
     >
       {children}

@@ -83,6 +83,8 @@ export type AgentReply = {
 };
 // `services`: app service ids the granted Google permissions cover (gmail, calendar, drive, contacts).
 export type GoogleStatus = { available: boolean; connected: boolean; email: string | null; services?: string[] };
+// Naver Mail through IMAP: `email` is the connected address.
+export type NaverStatus = { available: boolean; connected: boolean; email: string | null };
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await accessToken();
@@ -106,14 +108,14 @@ async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; data
 }
 
 // `connectionLimit`: how many connections the account may have (null: no limit).
-export async function fetchConnections(): Promise<{ google: GoogleStatus; connectionLimit: number | null } | null> {
+export async function fetchConnections(): Promise<{ google: GoogleStatus; naver: NaverStatus | null; connectionLimit: number | null } | null> {
   if (!AGENT_URL) return null;
   try {
     const res = await fetch(`${AGENT_URL}/connections`, { headers: await authHeaders() });
     if (!res.ok) return null;
-    const data = (await res.json()) as { google?: GoogleStatus; connectionLimit?: number | null };
+    const data = (await res.json()) as { google?: GoogleStatus; naver?: NaverStatus; connectionLimit?: number | null };
     if (!data.google) return null;
-    return { google: data.google, connectionLimit: typeof data.connectionLimit === 'number' ? data.connectionLimit : null };
+    return { google: data.google, naver: data.naver ?? null, connectionLimit: typeof data.connectionLimit === 'number' ? data.connectionLimit : null };
   } catch {
     return null;
   }
@@ -378,4 +380,20 @@ export async function answerAsk(
   } catch {
     return 'failed';
   }
+}
+
+// Connects Naver Mail: the Worker checks the login against Naver's IMAP server and keeps it
+// encrypted. The password is not kept in the app.
+export async function connectNaverMail(user: string, password: string): Promise<'connected' | 'login' | 'limit' | 'failed'> {
+  try {
+    const { ok, data } = await post<{ email?: string }>('/connections/naver', { user, password });
+    if (ok) return 'connected';
+    return data.error === 'naver_login' ? 'login' : data.error === 'connection_limit' ? 'limit' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+export async function disconnectNaverMail(): Promise<void> {
+  await post('/connections/naver/disconnect', {}).catch(() => null);
 }

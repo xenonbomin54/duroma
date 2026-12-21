@@ -1,5 +1,17 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AppToolkit, disconnectApp as disconnectAppApi, disconnectGoogle, fetchAppConnections, fetchConnections, fetchUsage, GoogleStatus, Usage } from '@/lib/agent';
+import {
+  AppToolkit,
+  connectNaverMail,
+  disconnectApp as disconnectAppApi,
+  disconnectGoogle,
+  disconnectNaverMail,
+  fetchAppConnections,
+  fetchConnections,
+  fetchUsage,
+  GoogleStatus,
+  NaverStatus,
+  Usage,
+} from '@/lib/agent';
 import { AppResult, connectApp as openAppConnect } from '@/lib/apps';
 import { useAuth } from '@/lib/auth';
 import { connectGoogle, GoogleResult } from '@/lib/google';
@@ -27,6 +39,7 @@ const allServices: Pick<Service, 'id' | 'name'>[] = [
   { id: 'calendar', name: 'Google Calendar' },
   { id: 'drive', name: 'Google Drive' },
   { id: 'contacts', name: 'Google Contacts' },
+  { id: 'naver', name: 'Naver Mail' },
   { id: 'slack', name: 'Slack' },
   { id: 'notion', name: 'Notion' },
   { id: 'github', name: 'GitHub' },
@@ -65,6 +78,9 @@ type Workspace = {
   refreshUsage: () => void;
   // Google account linked to the agent (null until known or without accounts).
   google: GoogleStatus | null;
+  // Naver Mail (IMAP); connected with an ID and password form, not a sign-in page.
+  naver: NaverStatus | null;
+  connectNaver: (user: string, password: string) => Promise<'connected' | 'login' | 'limit' | 'failed'>;
   // Connections in use (the Google account counts as one, each app as one) and the plan's limit
   // (null: no limit, or not known yet).
   connectionCount: number;
@@ -96,6 +112,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     fetchUsage().then((u) => u && setUsage(u));
   }, []);
   const [google, setGoogle] = useState<GoogleStatus | null>(null);
+  const [naver, setNaver] = useState<NaverStatus | null>(null);
   const [apps, setApps] = useState<{ available: boolean; connected: AppToolkit[] } | null>(null);
   const [connectionLimit, setConnectionLimit] = useState<number | null>(null);
   const refreshConnections = useCallback(async () => {
@@ -103,6 +120,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const [g, a] = await Promise.all([fetchConnections(), fetchAppConnections()]);
     if (g) {
       setGoogle(g.google);
+      setNaver(g.naver);
       setConnectionLimit(g.connectionLimit);
     }
     if (a) setApps({ available: a.available, connected: a.connected ?? [] });
@@ -116,6 +134,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setState(next);
     setUsage(null);
     setGoogle(null);
+    setNaver(null);
     setApps(null);
     setConnectionLimit(null);
     if (userId || demo) refreshUsage();
@@ -150,11 +169,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (linked && googleServices.includes(s.id)) {
       return { ...s, connected: google!.connected && (google!.services ?? ['gmail', 'calendar']).includes(s.id) };
     }
+    if (s.id === 'naver' && naver?.available) return { ...s, connected: naver.connected };
     const slug = appServices[s.id];
     return appsOn && slug ? { ...s, connected: appConnected(slug) } : s;
   });
 
-  const connectionCount = (google?.connected ? 1 : 0) + (apps?.connected.length ?? 0);
+  const connectionCount = (google?.connected ? 1 : 0) + (naver?.connected ? 1 : 0) + (apps?.connected.length ?? 0);
   // Checked here first so the user hears it at once; the Worker checks it too.
   const full = connectionLimit !== null && connectionCount >= connectionLimit;
 
@@ -169,7 +189,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setApps((a) => (a ? { ...a, connected: a.connected.filter((x) => x.slug !== toolkit) } : a));
   };
 
+  const connectNaver = async (user: string, password: string) => {
+    if (full && !naver?.connected) return 'limit' as const;
+    const result = await connectNaverMail(user, password);
+    if (result === 'connected') await refreshConnections();
+    return result;
+  };
+
   const disconnect = async (id: string) => {
+    if (id === 'naver' && naver?.available) {
+      await disconnectNaverMail();
+      setNaver((n) => (n ? { ...n, connected: false, email: null } : n));
+      return;
+    }
     const slug = appServices[id as Service['id']];
     if (appsOn && slug) return disconnectApp(slug);
     if (linked && googleServices.includes(id as Service['id'])) {
@@ -179,6 +211,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const connect = async (id: string): Promise<GoogleResult | AppResult | null> => {
+    // Naver Mail connects through its own form (NaverConnect).
+    if (id === 'naver' && naver?.available) return null;
     const slug = appServices[id as Service['id']];
     if (appsOn && slug) return connectApp(slug);
     if (!(linked && googleServices.includes(id as Service['id']))) {
@@ -203,6 +237,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setUsage,
         refreshUsage,
         google,
+        naver,
+        connectNaver,
         connectionCount,
         connectionLimit,
         refreshConnections,

@@ -235,14 +235,13 @@ export class AgentBrowser {
     let reason = 'failed';
     if (useCloudflare) {
       try {
-        return await puppeteer.launch(this.env.BROWSER, {
-          // Long enough to wait for the user to enter a login or approve a purchase.
-          keep_alive: 240_000,
-          ...(this.lang === 'ko' ? { location: 'KR' as const } : {}),
-        });
+        // No `location`: choosing where the browser connects from is not allowed on this account (403).
+        // Long enough keep_alive to wait for the user to enter a login or approve a purchase.
+        return await puppeteer.launch(this.env.BROWSER, { keep_alive: 240_000 });
       } catch (e) {
         console.error('cloudflare browser failed', String(e).slice(0, 300));
-        reason = /429|limit/i.test(String(e)) ? 'limit' : 'failed';
+        // 429: the day's browser time (or the new-browser rate) is used up.
+        reason = /\b429\b|time limit|quota/i.test(String(e)) ? 'limit' : 'failed';
       }
     }
     if (this.env.BROWSERLESS_TOKEN) {
@@ -253,7 +252,8 @@ export class AgentBrowser {
         return browser;
       } catch (e) {
         console.error('browserless failed', String(e).slice(0, 300));
-        reason = /429|401|limit|units/i.test(String(e)) ? 'limit' : reason;
+        // 401/403 is a bad token, not a used-up plan: keep Cloudflare's reason.
+        if (/\b429\b|units|quota/i.test(String(e))) reason = 'limit';
       }
     }
     throw new BrowserUnavailable(reason);
@@ -351,9 +351,27 @@ export class AgentBrowser {
       snap.elements.length > 0
         ? `On screen (use the number as element; scroll for more):\n${snap.elements.join('\n')}`
         : 'Nothing to click or fill on this screen.',
+      this.loginHint(snap.elements),
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  // A login form on screen: spell out the secure_fill call, so the model doesn't ask for the
+  // user's ID or password in the chat.
+  private loginHint(elements: string[]) {
+    if (!this.hooks.ask && !this.hooks.vault) return '';
+    const num = (line: string) => line.match(/^\[(\d+)\]/)?.[1];
+    const at = elements.findIndex((l) => /^\[\d+\] input\[password\]/.test(l) && !l.includes('(filled securely)'));
+    if (at < 0) return '';
+    const user = elements
+      .slice(0, at)
+      .reverse()
+      .find((l) => /^\[\d+\] input\[(text|email|tel)\]/.test(l) && !l.includes('(filled securely)'));
+    const fields = [user ? `{"element": ${num(user)}, "kind": "username"}` : '', `{"element": ${num(elements[at])}, "kind": "password"}`]
+      .filter(Boolean)
+      .join(', ');
+    return `Login form. If the user asked you to sign in here, your next step is: browser with action "secure_fill", fields [${fields}], submit true. That shows the user a secure card in the app (or uses their saved login). Do not ask for their ID or password in the chat.`;
   }
 
   private async element(page: Page, n: unknown): Promise<{ id: number; el: ElementHandle } | string> {
