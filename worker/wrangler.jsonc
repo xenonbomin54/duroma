@@ -13,7 +13,9 @@
     "DAILY_SEARCH_LIMIT": "10",
     // Answered chat messages one account may get per day (UTC). The free plan's limit.
     "DAILY_MESSAGE_LIMIT": "50",
-    // Claude model that reads photos when NIM can't take images (needs the ANTHROPIC_API_KEY secret).
+    // Backups that read photos when NIM can't take images: first this Workers AI model (free daily
+    // allowance on the Cloudflare account), then, only with the ANTHROPIC_API_KEY secret, this Claude model.
+    "WORKERS_AI_VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "VISION_FALLBACK_MODEL": "claude-haiku-5-5",
     // Connections one free account may have: the Google account counts as one, each other app as one.
     "FREE_CONNECTION_LIMIT": "5",
@@ -29,6 +31,8 @@
     // Google refresh tokens per Supabase user, AES-GCM encrypted with the TOKEN_KEY secret.
     { "binding": "GOOGLE_TOKENS", "id": "c97b618c9a4045789eff57b8d479a187" }
   ],
+  // Workers AI (the photo backup above). Free: 10,000 neurons a day; one photo is about 35.
+  "ai": { "binding": "AI" },
   // Approximate limits, counted per Cloudflare location (period must be 10 or 60 seconds).
   // namespace_id must be unique within the Cloudflare account.
   "ratelimits": [
