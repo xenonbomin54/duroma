@@ -4,7 +4,8 @@ import { StyleSheet, View } from 'react-native';
 
 // How much of the screen the floating header (top) and composer (bottom) cover, so scrolling
 // content can start below the header and end above the composer while still passing under both.
-export const ChromeInsets = createContext({ top: 0, bottom: 0 });
+// `swiping`: a sideways swipe between tabs is under way; lists hold still until it ends.
+export const ChromeInsets = createContext<{ top: number; bottom: number; swiping?: boolean }>({ top: 0, bottom: 0 });
 export const useChromeInsets = () => useContext(ChromeInsets);
 
 const STEPS = 8;

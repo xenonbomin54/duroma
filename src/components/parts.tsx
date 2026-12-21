@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, ViewStyle } from 'react-native';
+import { Text } from '@/components/Text';
 import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 

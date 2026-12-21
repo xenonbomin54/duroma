@@ -1,5 +1,7 @@
+import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { Pill, ui } from '@/components/kit';
 import type { PendingAction } from '@/lib/agent';
 import { useT } from '@/lib/i18n';
@@ -23,9 +25,11 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
   const status = action.status ?? 'pending';
   const open = status === 'pending' || status === 'failed';
   const c = t.chat.action;
-  const title = action.kind === 'send_email' ? c.emailTitle : action.kind === 'create_doc' ? c.docTitle : c.eventTitle;
-  const approveLabel = action.kind === 'send_email' ? c.send : action.kind === 'create_doc' ? c.save : c.add;
-  const doneLabel = action.kind === 'send_email' ? c.sent : action.kind === 'create_doc' ? c.saved : c.added;
+  const kind = action.kind;
+  const title =
+    kind === 'send_email' ? c.emailTitle : kind === 'create_doc' ? c.docTitle : kind === 'app_action' ? c.appTitle(action.toolkitName) : c.eventTitle;
+  const approveLabel = kind === 'send_email' ? c.send : kind === 'create_doc' ? c.save : kind === 'app_action' ? c.run : c.add;
+  const doneLabel = kind === 'send_email' ? c.sent : kind === 'create_doc' ? c.saved : kind === 'app_action' ? c.ran : c.added;
 
   const decide = async (approve: boolean) => {
     if (busy) return;
@@ -39,8 +43,22 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
 
   return (
     <View style={[ui.box, styles.card]}>
-      <Text style={ui.small}>{title}</Text>
-      {action.kind === 'send_email' ? (
+      <View style={styles.head}>
+        {action.kind === 'app_action' && action.logo ? <Image source={{ uri: action.logo }} style={styles.logo} /> : null}
+        <Text style={ui.small}>{title}</Text>
+      </View>
+      {action.kind === 'app_action' ? (
+        <>
+          <Text style={ui.strong}>{action.title}</Text>
+          {Object.entries(action.arguments)
+            .slice(0, 8)
+            .map(([key, value]) => (
+              <Text key={key} style={styles.field} numberOfLines={3}>
+                {key}: {typeof value === 'string' ? value : JSON.stringify(value)}
+              </Text>
+            ))}
+        </>
+      ) : action.kind === 'send_email' ? (
         <>
           <Text style={styles.field}>
             {c.to} {action.to.join(', ')}
@@ -71,7 +89,7 @@ export function ActionCard({ action, onDecide }: { action: PendingAction; onDeci
         </>
       )}
 
-      {status === 'failed' && <Text style={styles.error}>{c.failed}</Text>}
+      {status === 'failed' && <Text style={styles.error}>{action.kind === 'app_action' ? c.appFailed : c.failed}</Text>}
       {open ? (
         <View style={styles.buttons}>
           <Pressable accessibilityRole="button" onPress={() => decide(false)} hitSlop={8} disabled={busy}>
@@ -102,6 +120,16 @@ const styles = StyleSheet.create({
   card: {
     padding: 14,
     gap: 6,
+  },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  logo: {
+    width: 16,
+    height: 16,
+    borderRadius: 4,
   },
   field: {
     ...font(12, 'regular', 16),

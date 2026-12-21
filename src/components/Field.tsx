@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { Pressable, StyleSheet, TextInputProps, View } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 import { useT } from '@/lib/i18n';
 import { colors, font } from '@/theme/type';
 

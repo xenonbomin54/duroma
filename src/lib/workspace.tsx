@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { disconnectGoogle, fetchConnections, fetchUsage, GoogleStatus, Usage } from '@/lib/agent';
+import { AppToolkit, disconnectApp as disconnectAppApi, disconnectGoogle, fetchAppConnections, fetchConnections, fetchUsage, GoogleStatus, Usage } from '@/lib/agent';
+import { AppResult, connectApp as openAppConnect } from '@/lib/apps';
 import { useAuth } from '@/lib/auth';
 import { connectGoogle, GoogleResult } from '@/lib/google';
 import type { Strings } from '@/lib/i18n';
@@ -8,6 +9,7 @@ import type { Strings } from '@/lib/i18n';
 // Signed-in users keep their choices in the account (user_metadata.workspace).
 // Gmail and Google Calendar are really linked (Google OAuth through the agent Worker): their state
 // comes from the Worker. The other services are still only the user's choice (no OAuth yet).
+// Slack, Notion, GitHub and any other app connect through Composio (via the Worker) when it is set up.
 // Agent names and service descriptions live in i18n, keyed by id.
 
 export type Agent = { id: keyof Strings['agents']; running: boolean };
@@ -18,6 +20,8 @@ const allAgents: Agent['id'][] = ['research', 'mail', 'schedule', 'review'];
 export const googleServices: Service['id'][] = ['gmail', 'calendar', 'drive', 'contacts'];
 // Agents that need the Google connection to be set up on the Worker.
 const googleAgents: Agent['id'][] = ['mail', 'schedule'];
+// Services in the list that are apps through Composio (service id -> toolkit slug).
+export const appServices: Partial<Record<Service['id'], string>> = { slack: 'slack', notion: 'notion', github: 'github' };
 const allServices: Pick<Service, 'id' | 'name'>[] = [
   { id: 'gmail', name: 'Gmail' },
   { id: 'calendar', name: 'Google Calendar' },
@@ -62,10 +66,14 @@ type Workspace = {
   // Google account linked to the agent (null until known or without accounts).
   google: GoogleStatus | null;
   refreshConnections: () => Promise<void>;
+  // Other apps through Composio: whether the Worker offers them, and the ones connected.
+  apps: { available: boolean; connected: AppToolkit[] } | null;
+  connectApp: (toolkit: string) => Promise<AppResult | null>;
+  disconnectApp: (toolkit: string) => Promise<void>;
   disconnect: (id: string) => Promise<void>;
   // Connects a service: Google's consent page for Gmail / Calendar, a plain switch for the rest.
   // Resolves to the Google result, or null when there is nothing to report (or the page is leaving).
-  connect: (id: string) => Promise<GoogleResult | null>;
+  connect: (id: string) => Promise<GoogleResult | AppResult | null>;
   // Whether an agent works today; the rest show as "coming soon".
   available: (id: Agent['id']) => boolean;
   toggleAgent: (id: string) => void;
@@ -84,10 +92,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     fetchUsage().then((u) => u && setUsage(u));
   }, []);
   const [google, setGoogle] = useState<GoogleStatus | null>(null);
+  const [apps, setApps] = useState<{ available: boolean; connected: AppToolkit[] } | null>(null);
   const refreshConnections = useCallback(async () => {
     if (demo) return;
-    const g = await fetchConnections();
+    const [g, a] = await Promise.all([fetchConnections(), fetchAppConnections()]);
     if (g) setGoogle(g);
+    if (a) setApps({ available: a.available, connected: a.connected ?? [] });
   }, [demo]);
 
   // Load the account's choices on sign-in; back to defaults on sign-out.
@@ -98,6 +108,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setState(next);
     setUsage(null);
     setGoogle(null);
+    setApps(null);
     if (userId || demo) refreshUsage();
     if (userId) refreshConnections();
     // Only on a change of user, not on every token refresh.
@@ -124,22 +135,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Google-backed services follow the real connection once the Worker reports it.
   const linked = !!google?.available;
-  const services = linked
-    ? state.services.map((s) =>
-        googleServices.includes(s.id)
-          ? { ...s, connected: google!.connected && (google!.services ?? ['gmail', 'calendar']).includes(s.id) }
-          : s,
-      )
-    : state.services;
+  const appsOn = !!apps?.available;
+  const appConnected = (slug: string) => !!apps?.connected.some((a) => a.slug === slug);
+  const services = state.services.map((s) => {
+    if (linked && googleServices.includes(s.id)) {
+      return { ...s, connected: google!.connected && (google!.services ?? ['gmail', 'calendar']).includes(s.id) };
+    }
+    const slug = appServices[s.id];
+    return appsOn && slug ? { ...s, connected: appConnected(slug) } : s;
+  });
+
+  const connectApp = async (toolkit: string): Promise<AppResult | null> => {
+    const result = await openAppConnect(toolkit);
+    if (result === 'connected') await refreshConnections();
+    return result;
+  };
+  const disconnectApp = async (toolkit: string) => {
+    await disconnectAppApi(toolkit);
+    setApps((a) => (a ? { ...a, connected: a.connected.filter((x) => x.slug !== toolkit) } : a));
+  };
 
   const disconnect = async (id: string) => {
+    const slug = appServices[id as Service['id']];
+    if (appsOn && slug) return disconnectApp(slug);
     if (linked && googleServices.includes(id as Service['id'])) {
       await disconnectGoogle();
       setGoogle((g) => (g ? { ...g, connected: false, email: null } : g));
     } else toggleService(id);
   };
 
-  const connect = async (id: string): Promise<GoogleResult | null> => {
+  const connect = async (id: string): Promise<GoogleResult | AppResult | null> => {
+    const slug = appServices[id as Service['id']];
+    if (appsOn && slug) return connectApp(slug);
     if (!(linked && googleServices.includes(id as Service['id']))) {
       toggleService(id);
       return null;
@@ -161,6 +188,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         refreshUsage,
         google,
         refreshConnections,
+        apps,
+        connectApp,
+        disconnectApp,
         disconnect,
         connect,
         available,

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { Conversation, timeAgo, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';

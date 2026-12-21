@@ -1,12 +1,13 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
-import { colors, font } from '@/theme/type';
+import { colors, font, weight } from '@/theme/type';
 
 const values: Purpose[] = ['personal', 'education', 'work', 'creative'];
 
@@ -82,7 +83,7 @@ const styles = StyleSheet.create({
     color: colors.black,
   },
   selected: {
-    fontWeight: '500',
+    ...weight('medium'),
   },
   chevron: {
     position: 'absolute',

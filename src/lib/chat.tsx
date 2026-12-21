@@ -1,10 +1,33 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { AGENT_URL, AgentError, AgentProgress, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import { useWorkspace } from '@/lib/workspace';
+
+// Messages the app sends for the user after they approve cards or connect an app, so the agent
+// carries on by itself. Saved as the user's messages, shown as a small note: the first line
+// (after the marker) is what the note shows; the rest is the detail the agent reads.
+export const NOTE = '[App] ';
+export const isNote = (m: Message) => m.from === 'me' && m.text.startsWith(NOTE);
+export const noteLine = (m: Message) => m.text.slice(NOTE.length).split('\n')[0];
+
+// On the web the page leaves for a connect page; this remembers which conversation to resume.
+const RESUME_KEY = 'duroma.chat.resume';
+const RESUME_FOR = 10 * 60 * 1000;
+type Resume = { conversation: string; service: string; name: string; at: number };
+const storage = () => (Platform.OS === 'web' && typeof localStorage !== 'undefined' ? localStorage : null);
+export const clearResume = () => storage()?.removeItem(RESUME_KEY);
+export const pendingResume = (): Resume | null => {
+  try {
+    const r = JSON.parse(storage()?.getItem(RESUME_KEY) ?? 'null') as Resume | null;
+    return r && Date.now() - r.at < RESUME_FOR ? r : null;
+  } catch {
+    return null;
+  }
+};
 
 // `failed` marks a reply that is an error notice, not something the agent said.
 // `sources` are web pages the agent searched; `connect` are services it asked the user to connect.
@@ -115,15 +138,18 @@ type Chat = {
   send: (text: string) => void;
   open: (id: string) => void;
   startNew: () => void;
-  // Approve (run) or cancel a card the agent prepared.
+  // Approve (run) or cancel a card the agent prepared. Once every card in the message is decided,
+  // the agent hears how it went and carries on.
   decide: (messageId: string, actionId: string, approve: boolean) => Promise<void>;
+  // Connects a service or app (app:<toolkit>) the agent asked for, then lets the agent carry on.
+  connectFor: (service: string, name: string) => Promise<void>;
 };
 
 const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
-  const { services, agents, setUsage, refreshUsage } = useWorkspace();
+  const { services, agents, setUsage, refreshUsage, google, apps, connect, connectApp } = useWorkspace();
   const { demo, session } = useAuth();
   const userId = session?.user.id ?? null;
   // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
@@ -238,11 +264,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const send = (raw: string) => {
+  const send = (raw: string) => ask(currentId, raw);
+
+  // Sends `raw` as the user's message in conversation `into` (a new one when null) and gets the answer.
+  const ask = (into: string | null, raw: string) => {
     const text = raw.trim();
     if (!text || thinking) return;
 
-    let id = currentId;
+    let id = into;
     if (!id) {
       id = nextId();
       const title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
@@ -324,18 +353,88 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (persist && supabase) save('message', supabase.from('messages').update({ actions }).eq('id', base.id));
   };
 
+  // How each card went, for the agent; kept until the note is sent.
+  const outcomes = useRef(new Map<string, string>());
+
+  const label = (a: PendingAction) =>
+    a.kind === 'app_action'
+      ? `${a.toolkitName} · ${a.title}`
+      : a.kind === 'send_email'
+        ? t.chat.action.emailTitle
+        : a.kind === 'create_doc'
+          ? t.chat.action.docTitle
+          : t.chat.action.eventTitle;
+
   const decide = async (messageId: string, actionId: string, approve: boolean) => {
-    const message = conversations.flatMap((c) => c.messages).find((m) => m.id === messageId);
+    const conversation = conversations.find((c) => c.messages.some((m) => m.id === messageId));
+    const message = conversation?.messages.find((m) => m.id === messageId);
     const action = message?.actions?.find((a) => a.id === actionId);
-    if (!message || !action || (action.status && action.status !== 'pending' && action.status !== 'failed')) return;
-    if (!approve) return setStatus(message, actionId, 'cancelled');
-    try {
-      const { link } = await runApproved(action);
-      setStatus(message, actionId, 'done', link);
-    } catch {
-      setStatus(message, actionId, 'failed');
+    if (!conversation || !message || !action || (action.status && action.status !== 'pending' && action.status !== 'failed')) return;
+
+    let status: PendingAction['status'] = 'cancelled';
+    if (approve) {
+      try {
+        const res = await runApproved(action);
+        status = res.ok ? 'done' : 'failed';
+        setStatus(message, actionId, status, res.ok ? res.link : undefined);
+        outcomes.current.set(
+          actionId,
+          res.ok
+            ? `done${res.link ? ` (${res.link})` : ''}${res.summary ? `. Result: ${res.summary}` : ''}`
+            : `failed${res.detail ? `: ${res.detail}` : ''}`,
+        );
+      } catch {
+        status = 'failed';
+        setStatus(message, actionId, 'failed');
+        outcomes.current.set(actionId, 'failed: the app could not reach the server');
+      }
+    } else {
+      setStatus(message, actionId, 'cancelled');
+      outcomes.current.set(actionId, 'cancelled by the user');
     }
+
+    // Wait until every card in the message is decided, then report them all at once. If the user
+    // only cancelled, the agent stays quiet.
+    const after = (message.actions ?? []).map((a) => (a.id === actionId ? { ...a, status } : a));
+    if (after.some((a) => !a.status || a.status === 'pending')) return;
+    if (!after.some((a) => a.status === 'done' || a.status === 'failed')) return;
+    const mark = (a: PendingAction) => (a.status === 'done' ? '✓' : a.status === 'failed' ? '✕' : '–');
+    const line = after.map((a) => `${mark(a)} ${label(a)}`).join(', ');
+    const detail = after.map((a) => `- ${label(a)}: ${outcomes.current.get(a.id) ?? a.status}`).join('\n');
+    after.forEach((a) => outcomes.current.delete(a.id));
+    ask(conversation.id, `${NOTE}${line}\n${detail}\nContinue with my request.`);
   };
+
+  // Tells the agent the service is connected so it picks the request up again.
+  const resumeAfter = (conversation: string, name: string) =>
+    ask(conversation, `${NOTE}✓ ${t.chat.connectedNote(name)}\nI connected ${name}. Continue with my request.`);
+
+  const connectFor = async (service: string, name: string) => {
+    const conversation = currentId;
+    if (!conversation) return;
+    const slug = service.startsWith('app:') ? service.slice(4) : null;
+    // On the web the page leaves now and comes back later: the effect below picks it up.
+    storage()?.setItem(RESUME_KEY, JSON.stringify({ conversation, service, name, at: Date.now() } satisfies Resume));
+    const result = await (slug ? connectApp(slug) : connect(service)).catch(() => 'error' as const);
+    if (result === null) return;
+    clearResume();
+    if (result === 'connected') resumeAfter(conversation, name);
+  };
+
+  // Back from a connect page on the web: once the connection shows up, resume that conversation.
+  useEffect(() => {
+    if (!loaded || thinking) return;
+    const r = pendingResume();
+    if (!r) return;
+    const slug = r.service.startsWith('app:') ? r.service.slice(4) : null;
+    const known = slug ? apps !== null : google !== null;
+    if (!known) return;
+    const connected = slug ? !!apps?.connected.some((a) => a.slug === slug) : !!services.find((s) => s.id === r.service)?.connected;
+    if (!connected || !conversations.some((c) => c.id === r.conversation)) return;
+    clearResume();
+    select(r.conversation);
+    resumeAfter(r.conversation, r.name);
+  }, [loaded, thinking, apps, google, services, conversations]);
 
   return (
     <ChatContext.Provider
@@ -349,6 +448,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         open: select,
         startNew: () => select(null),
         decide,
+        connectFor,
       }}
     >
       {children}

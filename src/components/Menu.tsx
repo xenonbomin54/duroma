@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { ui } from '@/components/kit';
 import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat';

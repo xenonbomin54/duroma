@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { divider, Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { timeAgo, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { useWorkspace } from '@/lib/workspace';
-import { colors, font } from '@/theme/type';
+import { colors, font, weight } from '@/theme/type';
 
 const CHART_HEIGHT = 110;
 const DAYS = 7;
@@ -238,7 +239,7 @@ const styles = StyleSheet.create({
   },
   dayActive: {
     color: colors.black,
-    fontWeight: '500',
+    ...weight('medium'),
   },
   list: {
     gap: 10,

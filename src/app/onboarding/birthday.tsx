@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, TextInputInstance } from 'react-native';
+import { StyleSheet, TextInputInstance } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 import { BackButton, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';

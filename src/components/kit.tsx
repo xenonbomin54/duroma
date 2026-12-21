@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, ViewStyle } from 'react-native';
+import { Text } from '@/components/Text';
 import { colors, font } from '@/theme/type';
 import { useChromeInsets } from '@/components/Chrome';
 
@@ -26,6 +27,7 @@ export function TabScreen({
       contentContainerStyle={[ui.content, { paddingTop: chrome.top + 28, paddingBottom: chrome.bottom + 32 }]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      scrollEnabled={!chrome.swiping}
     >
       <View style={ui.titleRow}>
         <Text style={ui.title}>{title}</Text>

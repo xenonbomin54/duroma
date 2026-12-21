@@ -1,19 +1,20 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef } from 'react';
-import { Animated, Easing, Linking, Platform, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, Platform, Pressable, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
 import { Markdown } from '@/components/Markdown';
-import { useChat } from '@/lib/chat';
+import { isNote, noteLine, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
 export function Chat() {
   const { t } = useT();
-  const { loaded, current, thinking, live, send, decide } = useChat();
-  const { services, connect } = useWorkspace();
+  const { loaded, current, thinking, live, send, decide, connectFor } = useChat();
+  const { services, apps } = useWorkspace();
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
   const messages = current?.messages ?? [];
@@ -51,9 +52,15 @@ export function Chat() {
       style={styles.scroll}
       contentContainerStyle={[styles.thread, { paddingTop: chrome.top + 24, paddingBottom: chrome.bottom + 20 }]}
       showsVerticalScrollIndicator={false}
+      scrollEnabled={!chrome.swiping}
     >
       {messages.map((m) =>
-        m.from === 'me' ? (
+        isNote(m) ? (
+          // Sent by the app after an approval or a connection; the agent carries on from it.
+          <Text key={m.id} style={styles.note}>
+            {noteLine(m)}
+          </Text>
+        ) : m.from === 'me' ? (
           <View key={m.id} style={styles.mine}>
             <Text style={styles.mineText}>{m.text}</Text>
           </View>
@@ -68,7 +75,11 @@ export function Chat() {
               )}
 
               {m.connect?.map((c) => {
-                const service = services.find((s) => s.id === c.service);
+                // app:<toolkit> is one of the other apps (through Composio); the rest are listed services.
+                const slug = c.service.startsWith('app:') ? c.service.slice(4) : null;
+                const service = slug
+                  ? { id: slug, name: c.name ?? slug, connected: !!apps?.connected.some((x) => x.slug === slug) }
+                  : services.find((s) => s.id === c.service);
                 if (!service) return null;
                 return (
                   <View key={c.service} style={[ui.box, styles.connect]}>
@@ -83,7 +94,8 @@ export function Chat() {
                       accessibilityLabel={t.chat.connectTitle(service.name)}
                       onPress={() => {
                         // Errors show in the Connections tab; here the card just stays as it is.
-                        if (!service.connected) connect(service.id).catch(() => {});
+                        // Once it is connected the agent carries on with the request by itself.
+                        if (!service.connected) connectFor(c.service, service.name).catch(() => {});
                       }}
                     />
                   </View>
@@ -209,6 +221,13 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
     paddingHorizontal: 16,
     paddingVertical: 10,
+  },
+  note: {
+    ...font(12, 'regular', 16),
+    color: colors.caption,
+    alignSelf: 'flex-end',
+    maxWidth: '80%',
+    textAlign: 'right',
   },
   mineText: {
     ...font(14, 'regular', 19),

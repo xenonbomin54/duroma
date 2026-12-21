@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { Field } from '@/components/Field';
 import { BackButton, BlackButton, Logo, Notice, ScreenTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';

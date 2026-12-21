@@ -1,47 +1,122 @@
+import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 import { Pill, Section, TabScreen, ui } from '@/components/kit';
-import { asGoogleResult, GoogleResult } from '@/lib/google';
+import { AppToolkit, fetchAppCatalog } from '@/lib/agent';
+import { asAppResult } from '@/lib/apps';
+import { asGoogleResult } from '@/lib/google';
 import { useT } from '@/lib/i18n';
-import { googleServices, Service, useWorkspace } from '@/lib/workspace';
+import { appServices, googleServices, Service, useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
+
+type Notice = { text: string; error: boolean } | null;
 
 export function Connections() {
   const { t } = useT();
-  const { services, google, connect, disconnect, refreshConnections } = useWorkspace();
-  const params = useLocalSearchParams<{ google?: string }>();
-  // Coming back from Google's consent page on the web: /home?tab=connect&google=connected
-  const [result, setResult] = useState<GoogleResult | 'failed' | null>(() => asGoogleResult(params.google));
+  const { services, google, apps, connect, disconnect, connectApp, disconnectApp, refreshConnections } = useWorkspace();
+  const params = useLocalSearchParams<{ google?: string; app?: string; result?: string }>();
   const [busy, setBusy] = useState<string | null>(null);
-  const connected = services.filter((s) => s.connected);
-  const available = services.filter((s) => !s.connected);
+
+  // Coming back from a connect page on the web: ?google=connected or ?app=slack&result=connected
+  const appNotice = (name: string, result: string | null): Notice => {
+    const r = asAppResult(result);
+    return r ? { text: t.connections.appResult[r](name), error: r !== 'connected' } : null;
+  };
+  const [notice, setNotice] = useState<Notice>(() => {
+    if (params.app) return appNotice(params.app, params.result ?? 'error');
+    const g = asGoogleResult(params.google);
+    return g ? { text: t.connections.result[g], error: g !== 'connected' } : null;
+  });
+
+  // The app catalog: most used first, or what the user searched for.
+  const [query, setQuery] = useState('');
+  const [catalog, setCatalog] = useState<AppToolkit[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     refreshConnections();
   }, [refreshConnections]);
 
-  const press = async (s: Service) => {
+  useEffect(() => {
+    if (!apps?.available) return;
+    let stale = false;
+    setLoading(true);
+    const timer = setTimeout(
+      async () => {
+        const found = await fetchAppCatalog(query.trim());
+        if (stale) return;
+        setCatalog(found?.items ?? []);
+        setNext(found?.next ?? null);
+        setLoading(false);
+      },
+      query ? 300 : 0,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query, apps?.available]);
+
+  const showMore = async () => {
+    if (!next || loading) return;
+    setLoading(true);
+    const found = await fetchAppCatalog(query.trim(), next);
+    setCatalog((list) => [...list, ...(found?.items ?? []).filter((x) => !list.some((y) => y.slug === x.slug))]);
+    setNext(found?.next ?? null);
+    setLoading(false);
+  };
+
+  const run = async (key: string, job: () => Promise<Notice | void>) => {
     if (busy) return;
-    setBusy(s.id);
-    setResult(null);
+    setBusy(key);
+    setNotice(null);
     try {
-      if (s.connected) await disconnect(s.id);
-      else setResult(await connect(s.id));
+      const n = await job();
+      if (n) setNotice(n);
     } catch {
-      setResult('failed');
+      setNotice({ text: t.connections.result.failed, error: true });
     } finally {
       setBusy(null);
     }
   };
 
-  const isGoogle = (s: Service) => !!google?.available && googleServices.includes(s.id);
+  const pressService = (s: Service) =>
+    run(s.id, async () => {
+      if (s.connected) return disconnect(s.id);
+      const result = await connect(s.id);
+      if (!result) return;
+      if (appServices[s.id] && apps?.available) return appNotice(s.name, result);
+      const text = t.connections.result[result as keyof typeof t.connections.result] ?? t.connections.result.error;
+      return { text, error: result !== 'connected' };
+    });
 
-  const row = (s: Service) => (
-    <View key={s.id} style={[ui.box, styles.row]}>
-      <View style={[styles.badge, s.connected && styles.badgeOn]}>
-        <Text style={[styles.initial, s.connected && styles.initialOn]}>{s.name[0]}</Text>
+  const pressApp = (app: AppToolkit, isConnected: boolean) =>
+    run(`app:${app.slug}`, async () => {
+      if (isConnected) return disconnectApp(app.slug);
+      const result = await connectApp(app.slug);
+      return result ? appNotice(app.name, result) : undefined;
+    });
+
+  const isGoogle = (s: Service) => !!google?.available && googleServices.includes(s.id);
+  const isApp = (s: Service) => !!apps?.available && !!appServices[s.id];
+
+  const badge = (name: string, on: boolean, logo?: string | null) =>
+    logo ? (
+      <View style={[styles.badge, styles.logoBadge]}>
+        <Image source={{ uri: logo }} style={styles.logo} contentFit="contain" />
       </View>
+    ) : (
+      <View style={[styles.badge, on && styles.badgeOn]}>
+        <Text style={[styles.initial, on && styles.initialOn]}>{name[0]}</Text>
+      </View>
+    );
+
+  const serviceRow = (s: Service) => (
+    <View key={s.id} style={[ui.box, styles.row]}>
+      {badge(s.name, s.connected, apps?.connected.find((a) => a.slug === appServices[s.id])?.logo)}
       <View style={styles.text}>
         <Text style={ui.strong}>{s.name}</Text>
         <Text style={ui.small} numberOfLines={1}>
@@ -50,33 +125,91 @@ export function Connections() {
       </View>
       <Pill
         on={s.connected}
-        role={isGoogle(s) ? 'button' : 'switch'}
+        role={isGoogle(s) || isApp(s) ? 'button' : 'switch'}
         label={busy === s.id ? t.connections.working : s.connected ? t.connections.connected : t.connections.connect}
         accessibilityLabel={s.name}
-        onPress={() => press(s)}
+        onPress={() => pressService(s)}
       />
     </View>
   );
 
-  const notice = result && result !== 'connected' ? t.connections.result[result] : result === 'connected' ? t.connections.result.connected : null;
+  const appRow = (app: AppToolkit, isConnected: boolean) => (
+    <View key={app.slug} style={[ui.box, styles.row]}>
+      {badge(app.name, isConnected, app.logo)}
+      <View style={styles.text}>
+        <Text style={ui.strong} numberOfLines={1}>
+          {app.name}
+        </Text>
+        {app.description ? (
+          <Text style={ui.small} numberOfLines={1}>
+            {app.description}
+          </Text>
+        ) : null}
+      </View>
+      <Pill
+        on={isConnected}
+        role="button"
+        label={busy === `app:${app.slug}` ? t.connections.working : isConnected ? t.connections.connected : t.connections.connect}
+        accessibilityLabel={app.name}
+        onPress={() => pressApp(app, isConnected)}
+      />
+    </View>
+  );
+
+  // Apps in the fixed list above are not repeated below.
+  const listed = new Set(Object.values(appServices));
+  const otherConnected = (apps?.connected ?? []).filter((a) => !listed.has(a.slug));
+  const connectedSlugs = new Set((apps?.connected ?? []).map((a) => a.slug));
+  const browse = catalog.filter((a) => !listed.has(a.slug) && !connectedSlugs.has(a.slug));
+
+  const connected = services.filter((s) => s.connected);
+  const available = services.filter((s) => !s.connected);
+  const total = services.length + otherConnected.length;
 
   return (
-    <TabScreen
-      title={t.connections.title}
-      caption={t.connections.caption(connected.length, services.length)}
-    >
-      {notice && <Text style={[styles.notice, result !== 'connected' && styles.noticeError]}>{notice}</Text>}
+    <TabScreen title={t.connections.title} caption={t.connections.caption(connected.length + otherConnected.length, total)}>
+      {notice && <Text style={[styles.notice, notice.error && styles.noticeError]}>{notice.text}</Text>}
       {google?.available && <Text style={ui.small}>{t.connections.googleNote}</Text>}
-      {connected.length > 0 && (
+      {connected.length + otherConnected.length > 0 && (
         <>
           <Section>{t.connections.connected}</Section>
-          <View style={styles.list}>{connected.map(row)}</View>
+          <View style={styles.list}>
+            {connected.map(serviceRow)}
+            {otherConnected.map((a) => appRow(a, true))}
+          </View>
         </>
       )}
       {available.length > 0 && (
         <>
           <Section>{t.connections.available}</Section>
-          <View style={styles.list}>{available.map(row)}</View>
+          <View style={styles.list}>{available.map(serviceRow)}</View>
+        </>
+      )}
+      {apps?.available && (
+        <>
+          <Section>{t.connections.moreApps}</Section>
+          <View style={[ui.box, styles.search]}>
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t.connections.searchApps}
+              placeholderTextColor={colors.placeholder}
+              accessibilityLabel={t.connections.searchApps}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              style={styles.searchInput}
+            />
+          </View>
+          <View style={styles.list}>
+            {browse.map((a) => appRow(a, false))}
+            {!loading && browse.length === 0 ? <Text style={ui.small}>{t.connections.noApps}</Text> : null}
+            {next ? (
+              <Pressable accessibilityRole="button" onPress={showMore} style={styles.more} hitSlop={8}>
+                <Text style={styles.moreText}>{loading ? t.connections.working : t.connections.moreResults}</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </>
       )}
     </TabScreen>
@@ -113,6 +246,14 @@ const styles = StyleSheet.create({
   badgeOn: {
     backgroundColor: colors.black,
   },
+  logoBadge: {
+    backgroundColor: colors.white,
+    overflow: 'hidden',
+  },
+  logo: {
+    width: 22,
+    height: 22,
+  },
   initial: {
     ...font(16, 'medium', 19),
     color: colors.black,
@@ -125,5 +266,25 @@ const styles = StyleSheet.create({
     marginLeft: 12,
     marginRight: 10,
     gap: 3,
+  },
+  search: {
+    height: 46,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  searchInput: {
+    ...font(14, 'regular', 18),
+    color: colors.black,
+    height: '100%',
+  },
+  more: {
+    alignSelf: 'center',
+    paddingVertical: 6,
+  },
+  moreText: {
+    ...font(13, 'medium', 16),
+    color: colors.black,
+    textDecorationLine: 'underline',
   },
 });

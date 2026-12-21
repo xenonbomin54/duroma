@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 import { BackButton, BlackButton, Logo, Notice, ScreenTitle, TextLink } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { AuthFailure, useAuth } from '@/lib/auth';

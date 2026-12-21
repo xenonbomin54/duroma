@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Animated, PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { TextInput } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chat } from '@/components/Chat';
 import { ChromeInsets, EdgeBlur } from '@/components/Chrome';
@@ -52,6 +53,7 @@ export default function Home() {
   const [tab, setTabState] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
   // The content slides with a horizontal swipe; past the threshold it moves to the next or previous tab.
   const slide = useRef(new Animated.Value(0)).current;
+  const [swiping, setSwiping] = useState(false);
   const tabRef = useRef(tab);
   const setTab = (key: TabKey) => {
     tabRef.current = key;
@@ -60,12 +62,15 @@ export default function Home() {
   const swipe = useMemo(
     () =>
       PanResponder.create({
-        // Only clearly sideways moves: vertical scrolling stays with the lists.
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        // Mostly sideways moves count; once one does, the lists stop scrolling until the finger lifts.
+        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+        onPanResponderGrant: () => setSwiping(true),
+        onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_, g) => slide.setValue(g.dx * 0.35),
         onPanResponderRelease: (_, g) => {
+          setSwiping(false);
           const index = tabs.findIndex((x) => x.key === tabRef.current);
-          const step = g.dx < -60 || g.vx < -0.5 ? 1 : g.dx > 60 || g.vx > 0.5 ? -1 : 0;
+          const step = g.dx < -45 || g.vx < -0.3 ? 1 : g.dx > 45 || g.vx > 0.3 ? -1 : 0;
           const next = tabs[index + step];
           if (step !== 0 && next) {
             setMenuOpen(false);
@@ -75,7 +80,10 @@ export default function Home() {
           }
           Animated.spring(slide, { toValue: 0, useNativeDriver: false, bounciness: 0, speed: 18 }).start();
         },
-        onPanResponderTerminate: () => Animated.spring(slide, { toValue: 0, useNativeDriver: false }).start(),
+        onPanResponderTerminate: () => {
+          setSwiping(false);
+          Animated.spring(slide, { toValue: 0, useNativeDriver: false }).start();
+        },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -98,7 +106,7 @@ export default function Home() {
   // Content scrolls under the header and the composer; only the tab bar is solid.
   const headerTop = Math.max(39, insets.top);
   const solidTop = headerTop + HEADER + HEADER_PAD;
-  const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP : 0 };
+  const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP : 0, swiping };
   return (
     <View style={styles.screen}>
       <View style={styles.column}>

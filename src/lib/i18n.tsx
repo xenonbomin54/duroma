@@ -138,11 +138,16 @@ const en = {
                 ? 'Looking in Drive…'
                 : tool.startsWith('contacts_')
                   ? 'Looking up contacts…'
-                  : 'Working on it…',
+                  : tool === 'apps_search'
+                    ? 'Looking through your apps…'
+                    : tool === 'apps_run'
+                      ? 'Working in your app…'
+                      : 'Working on it…',
     sources: 'Sources',
     connectTitle: (service: string) => `Connect ${service}`,
     connectAction: 'Connect',
     connectDone: 'Connected',
+    connectedNote: (service: string) => `${service} connected`,
     action: {
       emailTitle: 'Email ready to send',
       eventTitle: 'Event ready to add',
@@ -162,6 +167,10 @@ const en = {
       added: 'Added to your calendar',
       cancelled: 'Cancelled',
       failed: 'That didn’t work. Try again, or check that Google is still connected.',
+      appTitle: (app: string) => `Ready to run in ${app}`,
+      run: 'Run',
+      ran: 'Done',
+      appFailed: 'That didn’t work. Try again, or check the app is still connected in Connections.',
     },
     errors: {
       network: 'I can’t reach the agent server. Check your connection and try again.',
@@ -247,6 +256,15 @@ const en = {
     connect: 'Connect',
     working: 'Wait…',
     googleNote: 'Google services connect and disconnect together.',
+    moreApps: 'More apps',
+    searchApps: 'Search apps',
+    noApps: 'No apps found.',
+    moreResults: 'Show more',
+    appResult: {
+      connected: (app: string) => `${app} is connected.`,
+      cancelled: (app: string) => `Connecting ${app} was cancelled.`,
+      error: (app: string) => `${app} couldn’t be connected. Please try again.`,
+    },
     result: {
       connected: 'Google is connected. Your agents can now use the services you allowed.',
       cancelled: 'Google sign-in was cancelled.',
@@ -431,11 +449,16 @@ const ko: Strings = {
                 ? '드라이브 찾는 중…'
                 : tool.startsWith('contacts_')
                   ? '주소록 찾는 중…'
-                  : '작업 중…',
+                  : tool === 'apps_search'
+                    ? '앱에서 찾는 중…'
+                    : tool === 'apps_run'
+                      ? '앱에서 실행 중…'
+                      : '작업 중…',
     sources: '출처',
     connectTitle: (service: string) => `${service} 연결이 필요해요`,
     connectAction: '연결하기',
     connectDone: '연결됨',
+    connectedNote: (service: string) => `${service} 연결됨`,
     action: {
       emailTitle: '보낼 메일',
       eventTitle: '추가할 일정',
@@ -455,6 +478,10 @@ const ko: Strings = {
       added: '캘린더에 추가했어요',
       cancelled: '취소했어요',
       failed: '실행하지 못했어요. 다시 시도하거나 Google 연결 상태를 확인해 주세요.',
+      appTitle: (app: string) => `${app}에서 실행할 작업`,
+      run: '실행',
+      ran: '실행했어요',
+      appFailed: '실행하지 못했어요. 다시 시도하거나 연동 탭에서 앱 연결 상태를 확인해 주세요.',
     },
     errors: {
       network: '에이전트 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
@@ -540,6 +567,15 @@ const ko: Strings = {
     connect: '연결',
     working: '잠시만요…',
     googleNote: 'Google 서비스는 한 번에 연결되고, 해제도 같이 돼요.',
+    moreApps: '더 많은 앱',
+    searchApps: '앱 검색',
+    noApps: '찾는 앱이 없어요.',
+    moreResults: '더 보기',
+    appResult: {
+      connected: (app: string) => `${app}이(가) 연결됐어요.`,
+      cancelled: (app: string) => `${app} 연결을 취소했어요.`,
+      error: (app: string) => `${app}을(를) 연결하지 못했어요. 다시 시도해 주세요.`,
+    },
     result: {
       connected: 'Google이 연결됐어요. 허용한 서비스를 이제 에이전트가 쓸 수 있어요.',
       cancelled: 'Google 로그인을 취소했어요.',

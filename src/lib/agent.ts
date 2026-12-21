@@ -17,6 +17,7 @@ export class AgentError extends Error {
 // The Worker accepts at most 30 messages; keep the most recent ones that fit.
 const MAX_MESSAGES = 30;
 const MAX_TOTAL = 20000;
+const MAX_TEXT = 4000;
 // Up to three web searches plus four model calls; allow more than a plain model call.
 // The Worker may make several model calls (up to 50 s each) for one answer.
 const TIMEOUT_MS = 150_000;
@@ -24,7 +25,8 @@ const TIMEOUT_MS = 150_000;
 export type AgentTurn = { role: 'user' | 'agent'; text: string };
 export type AgentService = { id: string; name: string; connected: boolean };
 export type AgentSource = { title: string; url: string };
-export type ConnectRequest = { service: string; reason: string };
+// `service`: an app service id, or app:<toolkit> for one of the other apps (with its name and logo).
+export type ConnectRequest = { service: string; reason: string; name?: string; logo?: string | null };
 // Today's use of a daily allowance; `limit` null means no limit.
 export type Quota = { used: number; limit: number | null };
 export type Usage = { searches: Quota; messages?: Quota };
@@ -43,8 +45,19 @@ export type CreateEvent = {
   description: string;
 };
 export type CreateDoc = { id: string; kind: 'create_doc'; title: string; content: string };
+// A tool in another app that changes something (posting, creating, deleting …).
+export type AppAction = {
+  id: string;
+  kind: 'app_action';
+  tool: string;
+  toolkit: string;
+  toolkitName: string;
+  logo: string | null;
+  title: string;
+  arguments: Record<string, unknown>;
+};
 // `link`: where the result can be opened (a new Doc), once done.
-export type PendingAction = (SendEmail | CreateEvent | CreateDoc) & {
+export type PendingAction = (SendEmail | CreateEvent | CreateDoc | AppAction) & {
   status?: 'pending' | 'done' | 'cancelled' | 'failed';
   link?: string;
 };
@@ -98,10 +111,50 @@ export async function disconnectGoogle(): Promise<void> {
 }
 
 // Carries out an action the user approved.
-export async function runApproved(action: PendingAction): Promise<{ link?: string }> {
-  const { ok, data } = await post<{ result?: { link?: string } }>('/actions/run', { action });
-  if (!ok) throw new AgentError(data.error === 'rate_limited' ? 'rate_limited' : 'failed');
-  return { link: data.result?.link || undefined };
+// `summary` (what an app returned) and `detail` (why it failed) are passed on to the agent.
+export async function runApproved(
+  action: PendingAction,
+): Promise<{ ok: true; link?: string; summary?: string } | { ok: false; detail?: string }> {
+  const { ok, data } = await post<{ result?: { link?: string; summary?: string }; detail?: string }>('/actions/run', { action });
+  if (!ok) return { ok: false, detail: data.error === 'rate_limited' ? 'rate limited' : data.detail };
+  return { ok: true, link: data.result?.link || undefined, summary: data.result?.summary };
+}
+
+// ---- Other apps (Composio, through the Worker) ----
+
+export type AppToolkit = { slug: string; name: string; logo: string | null; description: string };
+
+async function getJson<T>(path: string): Promise<T | null> {
+  try {
+    const res = await fetch(`${AGENT_URL}${path}`, { headers: await authHeaders() });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Apps the user can connect, most used first; `q` searches by name.
+export async function fetchAppCatalog(q: string, cursor?: string | null) {
+  if (!AGENT_URL) return null;
+  const params = new URLSearchParams({ q, ...(cursor ? { cursor } : {}) });
+  return getJson<{ available: boolean; items?: AppToolkit[]; next?: string | null }>(`/apps/catalog?${params}`);
+}
+
+export async function fetchAppConnections() {
+  if (!AGENT_URL) return null;
+  return getJson<{ available: boolean; connected?: AppToolkit[] }>('/apps/connections');
+}
+
+// The app's connect page; it returns to `returnTo` with ?app=<toolkit>&result=connected|cancelled|error.
+export async function appConnectUrl(toolkit: string, returnTo: string): Promise<string> {
+  const { ok, data } = await post<{ url?: string }>('/apps/connect', { toolkit, returnTo });
+  if (!ok || !data.url) throw new AgentError('failed');
+  return data.url;
+}
+
+export async function disconnectApp(toolkit: string): Promise<void> {
+  const { ok } = await post('/apps/disconnect', { toolkit });
+  if (!ok) throw new AgentError('failed');
 }
 
 function parseQuota(v: unknown): Quota | undefined {
@@ -133,9 +186,11 @@ function trim(history: AgentTurn[]) {
   const kept: AgentTurn[] = [];
   let total = 0;
   for (let i = history.length - 1; i >= 0 && kept.length < MAX_MESSAGES; i--) {
-    total += history[i].text.length;
+    // The Worker refuses a message over MAX_TEXT; a long answer or app result is cut instead.
+    const turn = history[i].text.length > MAX_TEXT ? { ...history[i], text: `${history[i].text.slice(0, MAX_TEXT - 1)}…` } : history[i];
+    total += turn.text.length;
     if (total > MAX_TOTAL) break;
-    kept.unshift(history[i]);
+    kept.unshift(turn);
   }
   // The model API expects the conversation to open with the user.
   while (kept.length > 0 && kept[0].role !== 'user') kept.shift();

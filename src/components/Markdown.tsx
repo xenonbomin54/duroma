@@ -1,6 +1,7 @@
 import { Fragment, ReactNode } from 'react';
-import { Linking, Platform, StyleSheet, Text, TextStyle, View } from 'react-native';
-import { colors, font } from '@/theme/type';
+import { Linking, Platform, StyleSheet, TextStyle, View } from 'react-native';
+import { Text } from '@/components/Text';
+import { colors, font, weight } from '@/theme/type';
 
 // A small Markdown renderer for agent replies: headings, lists, quotes, code, rules and inline
 // bold / italic / strike / code / links. It is forgiving on purpose: replies arrive while they are
@@ -223,7 +224,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   bold: {
-    fontWeight: '600',
+    ...weight('semibold'),
   },
   italic: {
     fontStyle: 'italic',
