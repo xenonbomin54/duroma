@@ -1,13 +1,14 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { TextInput } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chat } from '@/components/Chat';
 import { ChromeInsets, EdgeBlur } from '@/components/Chrome';
 import { Menu } from '@/components/Menu';
 import { Recent } from '@/components/Recent';
+import { Sidebar } from '@/components/Sidebar';
 import { Connections } from '@/components/Connections';
 import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
@@ -50,6 +51,9 @@ type TabKey = (typeof tabs)[number]['key'];
 
 export default function Home() {
   const insets = useSafeAreaInsets();
+  // PC web: a sidebar instead of the header and tab bar, and wider content.
+  const { width } = useWindowDimensions();
+  const wide = Platform.OS === 'web' && width >= WIDE;
   const { t } = useT();
   const params = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTabState] = useState<TabKey>(() => tabs.find((x) => x.key === params.tab)?.key ?? 'home');
@@ -125,14 +129,21 @@ export default function Home() {
 
   // Content scrolls under the header and the composer; only the tab bar is solid.
   const headerTop = Math.max(39, insets.top);
-  const solidTop = headerTop + HEADER + HEADER_PAD;
+  const solidTop = wide ? 8 : headerTop + HEADER + HEADER_PAD;
   const tray = attached.length > 0 ? TRAY : 0;
   const chrome = { top: solidTop, bottom: tab === 'home' ? COMPOSER + COMPOSER_GAP + tray : 0, swiping };
+  const goTab = (key: TabKey) => {
+    setMenuOpen(false);
+    setRecentOpen(false);
+    setTab(key);
+  };
   return (
-    <View style={styles.screen}>
-      <View style={styles.column}>
+    <View style={[styles.screen, wide && styles.wideScreen]}>
+      {wide && <Sidebar tabs={tabs} tab={tab} onTab={goTab} />}
+      <View style={styles.main}>
+      <View style={[styles.column, wide && { maxWidth: tab === 'home' ? 800 : 960 }]}>
         <ChromeInsets.Provider value={chrome}>
-          <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: slide }] }]} {...swipe.panHandlers}>
+          <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: slide }] }]} {...(wide ? {} : swipe.panHandlers)}>
             {tab === 'home' && <Chat />}
             {tab === 'dashboard' && <Dashboard onOpen={() => setTab('home')} />}
             {tab === 'history' && <History onOpen={() => setTab('home')} />}
@@ -142,10 +153,11 @@ export default function Home() {
         </ChromeInsets.Provider>
 
         {/* A solid white band behind the logo and menu, then blur fading out below it. */}
-        <View pointerEvents="none" style={[styles.headerBand, { height: solidTop }]} />
-        <EdgeBlur edge="top" offset={solidTop} height={24} />
+        {!wide && <View pointerEvents="none" style={[styles.headerBand, { height: solidTop }]} />}
+        {!wide && <EdgeBlur edge="top" offset={solidTop} height={24} />}
         <EdgeBlur edge="bottom" height={chrome.bottom + 36} />
 
+        {!wide && (
         <View style={[styles.header, { top: headerTop }]}>
           <Pressable
             accessibilityRole="button"
@@ -172,6 +184,7 @@ export default function Home() {
             <Image source={require('../../assets/icons/menu.svg')} style={styles.headerIcon} />
           </Pressable>
         </View>
+        )}
 
         {tab === 'home' && attached.length > 0 && (
           <View style={styles.tray}>
@@ -234,7 +247,9 @@ export default function Home() {
         )}
         {menuOpen && <Menu top={headerTop + HEADER + 8} onClose={() => setMenuOpen(false)} onTab={(k) => setTab(k)} />}
       </View>
+      </View>
 
+      {!wide && (
       <View style={[styles.tabBar, { paddingBottom: insets.bottom > 0 ? Math.max(14, insets.bottom - 14) : 14 }]}>
         <View style={styles.tabRow}>
           {tabs.map((item) => (
@@ -255,10 +270,13 @@ export default function Home() {
           ))}
         </View>
       </View>
+      )}
     </View>
   );
 }
 
+// Windows at least this wide (web) get the PC layout.
+const WIDE = 1024;
 // Sizes of the floating chrome.
 const HEADER = 30;
 const HEADER_PAD = 12;
@@ -272,6 +290,12 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colors.white,
+  },
+  wideScreen: {
+    flexDirection: 'row',
+  },
+  main: {
+    flex: 1,
   },
   column: {
     flex: 1,
