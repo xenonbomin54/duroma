@@ -191,7 +191,7 @@ function fits(kind: SecretKind, f: FieldInfo) {
 const LABEL = `return ((e.innerText || '') + ' ' + (e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim().slice(0, 200);`;
 
 // How long the user has to finish a step in the live view (Cloudflare's browser).
-const HANDOFF_MS = 180_000;
+const HANDOFF_MS = 300_000;
 
 // A CDP session used with vendor commands (Cloudflare.*, Browserless.*) the typings don't know.
 type Cdp = { send(method: string, params?: object): Promise<unknown>; on(event: string, handler: (e: unknown) => void): void; detach(): Promise<void> };
@@ -256,7 +256,7 @@ export class AgentBrowser {
       try {
         // No `location`: choosing where the browser connects from is not allowed on this account (403).
         // Long enough keep_alive to wait for the user to enter a login or approve a purchase.
-        return await puppeteer.launch(this.env.BROWSER, { keep_alive: 240_000 });
+        return await puppeteer.launch(this.env.BROWSER, { keep_alive: 420_000 });
       } catch (e) {
         console.error('cloudflare browser failed', String(e).slice(0, 300));
         // 429: the day's browser time (or the new-browser rate) is used up.
@@ -665,18 +665,29 @@ export class AgentBrowser {
     }
     const stop = new AbortController();
     const asked = this.waitFor({ kind: 'handoff', site, url: live.url, reason }, stop.signal);
+    const t0 = Date.now();
     const result = await Promise.race([
-      live.done.then((ok) => (ok ? 'done' : 'failed')),
-      asked.then((a) => (a?.approved ? 'done' : 'cancelled')),
+      live.done.then((ok) => (ok ? 'done' : 'ended')),
+      asked.then((a) => (a?.approved ? 'done' : a?.cancelled ? 'cancelled' : 'timeout')),
     ]);
     stop.abort();
     await live.end().catch(() => {});
-    if (result !== 'done') return { text: `The user did not finish this step (${result}). Do not try again by yourself; ask what they want to do.` };
-    await this.settle(this.page!);
+    console.log('handoff', this.backend, result, 'after', Math.round((Date.now() - t0) / 1000), 's');
+    // Only the app's Cancel means the user gave up. The live view can also end on its own (its Failed
+    // button, its timer, or the page changing), and the user may have signed in anyway: look first.
+    if (result === 'cancelled') return { text: 'The user cancelled this step. Do not try again by yourself; ask what they want to do.' };
+    await this.settle(this.page!).catch(() => {});
     await this.followNewTab();
     this.signedIn.add(site);
     this.signedIn.add(this.siteHere());
-    return this.look(this.page!, 'The user says they finished. Check the page to see whether it worked, then continue.');
+    const note =
+      result === 'done'
+        ? 'The user says they finished.'
+        : `The live view ended (${result === 'timeout' ? 'time ran out' : 'it closed before the user pressed Done'}).`;
+    return this.look(
+      this.page!,
+      `${note} Check the page: if the user is now signed in (or the step is done), continue the task. If it still shows the login form or an error, tell the user what you see and ask whether to hand it over again.`,
+    );
   }
 
   private async liveView(page: Page, instructions: string, ms: number) {
@@ -686,6 +697,7 @@ export class AgentBrowser {
       const done = new Promise<boolean>((r) => (finish = r));
       cdp.on('Browserless.liveComplete', (e) => {
         const reason = (e as { reason?: string }).reason;
+        console.log('liveComplete', reason);
         if (reason === 'viewerDisconnected') return;
         finish(reason === 'userDone');
       });
@@ -706,6 +718,7 @@ export class AgentBrowser {
     let finish: (ok: boolean) => void = () => {};
     const done = new Promise<boolean>((r) => (finish = r));
     cdp.on('Cloudflare.handoffComplete', (e) => {
+      console.log('handoffComplete', JSON.stringify(e).slice(0, 300));
       const r = e as { success?: boolean; result?: { success?: boolean } };
       finish(!!(r.result?.success ?? r.success));
     });

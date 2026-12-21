@@ -28,7 +28,8 @@ const localTest = (env: Cloudflare.Env) => env.BROWSER_ALLOW_PRIVATE === 'true' 
 const LOCAL_UID = 'local-test';
 
 // How long a run waits for the user to fill a secure card or approve a purchase.
-const ASK_TIMEOUT_MS = 180_000;
+// Long enough to sign in yourself in the live view (with a 2-step check).
+const ASK_TIMEOUT_MS = 300_000;
 import { hasForeign, REWRITE_PROMPT, stripForeign, wantsOtherScripts } from './script';
 import { describeImages, visionFallbackConfigured } from './vision';
 
