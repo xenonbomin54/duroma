@@ -8,7 +8,7 @@
     // NVIDIA NIM model the agent uses (an id from https://integrate.api.nvidia.com/v1/models). Change it here, not in code.
     "NIM_MODEL": "qwen/qwen4-35b-a3b",
     // Web origins allowed to call the Worker, comma separated. Native apps send no Origin and are always allowed.
-    "ALLOWED_ORIGINS": "http://localhost:8081",
+    "ALLOWED_ORIGINS": "http://localhost:8081,https://duroma.duroma.workers.dev",
     // Web searches one client (IP) may use per day (UTC). The free plan's limit.
     "DAILY_SEARCH_LIMIT": "10",
     // Answered chat messages one account may get per day (UTC). The free plan's limit.

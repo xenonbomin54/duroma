@@ -1,0 +1,15 @@
+// The web app (expo export -p web -> dist), served as static assets: npm run deploy.
+// The agent API is a separate Worker in worker/.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "duroma",
+  "compatibility_date": "2026-12-16",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "dist",
+    // Every route (/home, /oauth-done …) is the single-page app.
+    "not_found_handling": "single-page-application"
+  }
+}
