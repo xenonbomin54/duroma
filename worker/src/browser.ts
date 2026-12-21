@@ -7,10 +7,30 @@
 // Workers Free plan has 10 minutes a day for the whole account), so pictures, video and fonts are
 // not loaded and each run has a step and time budget.
 //
+// Two places a browser can come from: Cloudflare's (the BROWSER binding) first, and when that
+// can't start (the day's minutes are used up) Browserless's hosted Chrome, if its token is set
+// (free plan: about 8 hours a month, 2 at once, sessions of at most 2 minutes).
+// BROWSER_BACKEND=browserless skips Cloudflare's.
+//
 // Safety: http(s) only, no private or local addresses; nothing is typed into password, card or
 // one-time-code fields. The browser starts signed out of everything, so it acts as a visitor.
 
-import puppeteer, { type Browser, type ElementHandle, type Page } from '@cloudflare/puppeteer';
+import puppeteer, { type Browser, type ConnectionTransport, type ElementHandle, type Page } from '@cloudflare/puppeteer';
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      // Optional. Browserless API token: the backup browser when Cloudflare's can't start.
+      BROWSERLESS_TOKEN?: string;
+    }
+  }
+}
+
+export const browserConfigured = (env: Cloudflare.Env) => !!env.BROWSER || !!env.BROWSERLESS_TOKEN;
+
+// Browserless ends a free-plan session after 2 minutes; leave room to close it cleanly.
+const BROWSERLESS_SESSION_MS = 115_000;
+const BROWSERLESS_MAX_MS = 100_000;
 
 export const MAX_BROWSER_STEPS = 15;
 const MAX_BROWSER_MS = 150_000;
@@ -123,6 +143,8 @@ export class AgentBrowser {
   private page: Page | null = null;
   private startedAt = 0;
   private steps = 0;
+  // Browser time this run may use (shorter on Browserless, whose sessions end at 2 minutes).
+  private maxMs = MAX_BROWSER_MS;
 
   constructor(
     private env: Cloudflare.Env,
@@ -133,17 +155,59 @@ export class AgentBrowser {
     return this.browser !== null;
   }
 
+  // Cloudflare's browser, or Browserless's when that can't start.
+  private async launch(): Promise<Browser> {
+    const useCloudflare = !!this.env.BROWSER && (this.env.BROWSER_BACKEND as string) !== 'browserless';
+    let reason = 'failed';
+    if (useCloudflare) {
+      try {
+        return await puppeteer.launch(this.env.BROWSER, {
+          keep_alive: 60_000,
+          ...(this.lang === 'ko' ? { location: 'KR' as const } : {}),
+        });
+      } catch (e) {
+        console.error('cloudflare browser failed', String(e).slice(0, 300));
+        reason = /429|limit/i.test(String(e)) ? 'limit' : 'failed';
+      }
+    }
+    if (this.env.BROWSERLESS_TOKEN) {
+      try {
+        const browser = await this.connectBrowserless();
+        this.maxMs = BROWSERLESS_MAX_MS;
+        console.log('using browserless');
+        return browser;
+      } catch (e) {
+        console.error('browserless failed', String(e).slice(0, 300));
+        reason = /429|401|limit|units/i.test(String(e)) ? 'limit' : reason;
+      }
+    }
+    throw new BrowserUnavailable(reason);
+  }
+
+  // Browserless speaks the DevTools protocol over a WebSocket. Workers open one with fetch and an
+  // Upgrade header; Puppeteer then runs over that socket.
+  private async connectBrowserless(): Promise<Browser> {
+    const base = (this.env.BROWSERLESS_URL as string) || 'wss://production-sfo.browserless.io';
+    const url = new URL(base.replace(/^ws/, 'http'));
+    url.searchParams.set('token', this.env.BROWSERLESS_TOKEN!);
+    url.searchParams.set('timeout', String(BROWSERLESS_SESSION_MS));
+    url.searchParams.set('blockAds', 'true');
+    const res = await fetch(url.toString(), { headers: { Upgrade: 'websocket' } });
+    const ws = res.webSocket;
+    if (!ws) throw new Error(`browserless answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    ws.accept();
+    const transport: ConnectionTransport = {
+      send: (message) => ws.send(message),
+      close: () => ws.close(),
+    };
+    ws.addEventListener('message', (event) => transport.onmessage?.(typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data as ArrayBuffer)));
+    ws.addEventListener('close', () => transport.onclose?.());
+    return puppeteer.connect({ transport, defaultViewport: null });
+  }
+
   private async open(): Promise<Page> {
     if (this.page) return this.page;
-    try {
-      this.browser = await puppeteer.launch(this.env.BROWSER, {
-        keep_alive: 60_000,
-        ...(this.lang === 'ko' ? { location: 'KR' as const } : {}),
-      });
-    } catch (e) {
-      console.error('browser launch failed', String(e).slice(0, 300));
-      throw new BrowserUnavailable(/429|limit/i.test(String(e)) ? 'limit' : 'failed');
-    }
+    this.browser = await this.launch();
     this.startedAt = Date.now();
     const page = await this.browser.newPage();
     await this.prepare(page);
@@ -227,7 +291,7 @@ export class AgentBrowser {
   async step(args: BrowserArgs): Promise<BrowserStep> {
     const action = String(args.action ?? '');
     if (++this.steps > MAX_BROWSER_STEPS) return { text: 'Browser step limit reached for this question. Answer with what you found.' };
-    if (this.started && Date.now() - this.startedAt > MAX_BROWSER_MS) {
+    if (this.started && Date.now() - this.startedAt > this.maxMs) {
       return { text: 'Browser time limit reached for this question. Answer with what you found.' };
     }
     if (action !== 'open' && !this.page) return { text: 'No page is open. Use action open with a url first.' };

@@ -20,6 +20,11 @@
     // Browser tasks (questions where the agent opens the browser) one account may start per day (UTC).
     // Browser Run on the Workers Free plan has 10 minutes a day for the whole account.
     "DAILY_BROWSER_LIMIT": "3",
+    // Backup browser when Cloudflare's can't start: Browserless (needs the BROWSERLESS_TOKEN secret).
+    // Its regions: production-sfo, production-lon, production-ams. BROWSER_BACKEND "browserless"
+    // skips Cloudflare's browser.
+    "BROWSERLESS_URL": "wss://production-sfo.browserless.io",
+    "BROWSER_BACKEND": "auto",
     // Connections one free account may have: the Google account counts as one, each other app as one.
     "FREE_CONNECTION_LIMIT": "5",
     // Supabase project the app signs in with (public URL and publishable key, same as the app's).
@@ -50,6 +55,7 @@
   // Secrets (npx wrangler secret put <NAME>): NVIDIA_API_KEY, TAVILY_API_KEY (web search),
   // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and TOKEN_KEY (Gmail / Calendar),
   // ANTHROPIC_API_KEY (optional: backup for photos when NIM's image screening is down),
+  // BROWSERLESS_TOKEN (optional: backup browser when Cloudflare's daily browser time is used up),
   // UNLIMITED_EMAILS (optional: comma-separated account emails without daily search, message or connection limits; kept out of git).
   // NVIDIA_API_KEY is a secret: `npx wrangler secret put NVIDIA_API_KEY` (production) or .dev.vars (local).
 }

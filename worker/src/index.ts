@@ -13,7 +13,7 @@ import { parseApproved, type PendingAction, run as runAction, toAction, toAppAct
 import * as apps from './composio';
 import { sign, verify } from './crypto';
 import * as google from './google';
-import { AgentBrowser, BrowserUnavailable, browserTool, MAX_BROWSER_STEPS } from './browser';
+import { AgentBrowser, BrowserUnavailable, browserConfigured, browserTool, MAX_BROWSER_STEPS } from './browser';
 import { hasForeign, REWRITE_PROMPT, stripForeign, wantsOtherScripts } from './script';
 import { describeImages, visionFallbackConfigured } from './vision';
 
@@ -844,8 +844,8 @@ async function runAgent(
   const paused = !!env.TAVILY_API_KEY && !req.research;
   const quotaSpent = !!env.TAVILY_API_KEY && req.research && dailyLeft === 0;
   const browserLeft = browserQuota ? Math.max(0, browserQuota.limit - browserQuota.used) : 0;
-  let canBrowse = !!env.BROWSER && req.research && browserLeft > 0;
-  const browserSpent = !!env.BROWSER && req.research && !!browserQuota && browserLeft === 0;
+  let canBrowse = browserConfigured(env) && req.research && browserLeft > 0;
+  const browserSpent = browserConfigured(env) && req.research && !!browserQuota && browserLeft === 0;
   const web = canBrowse ? new AgentBrowser(env, req.lang) : null;
   const toolList = tools(req, canSearch, g, a);
   if (canBrowse) toolList.push(browserTool);
