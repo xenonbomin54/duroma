@@ -6,6 +6,7 @@ import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
 import { Markdown } from '@/components/Markdown';
+import { SecureAsk } from '@/components/SecureAsk';
 import { isNote, noteLine, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useWorkspace } from '@/lib/workspace';
@@ -156,15 +157,16 @@ export function Chat() {
       {thinking && (
         <View style={styles.theirs} accessibilityLabel={live?.text ? undefined : t.chat.workingLabel}>
           <SpinningLogo />
-          {live?.text ? (
-            <View style={styles.theirsBody}>
+          <View style={styles.theirsBody}>
+            {live?.text ? (
               <Markdown text={live.text} style={styles.theirsText} trailing={<Text style={styles.cursor}> ▍</Text>} />
-            </View>
-          ) : (
-            <Text style={styles.thinking} numberOfLines={1}>
-              {live?.tool ? t.chat.tool(live.tool, live.query) : t.chat.working}
-            </Text>
-          )}
+            ) : (
+              <Text style={styles.thinking} numberOfLines={1}>
+                {live?.tool ? t.chat.tool(live.tool, live.query) : t.chat.working}
+              </Text>
+            )}
+            {live?.ask ? <SecureAsk key={live.ask.id} ask={live.ask} /> : null}
+          </View>
         </View>
       )}
       <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewing(null)}>

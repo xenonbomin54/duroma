@@ -12,16 +12,23 @@
 // (free plan: about 8 hours a month, 2 at once, sessions of at most 2 minutes).
 // BROWSER_BACKEND=browserless skips Cloudflare's.
 //
-// Safety: http(s) only, no private or local addresses; nothing is typed into password, card or
-// one-time-code fields. The browser starts signed out of everything, so it acts as a visitor.
+// Safety: http(s) only, no private or local addresses. The browser starts signed out. Passwords,
+// verification codes and card details never pass through the model: secure_fill types them
+// straight into the page, from the user's saved login (vault.ts) or from a secure card the app
+// shows (asks.ts); the model only learns that the fields were filled. The model can't type into
+// such fields itself. A click that looks like it buys, pays, books or signs up needs the user's
+// approval first (action confirm).
 
 import puppeteer, { type Browser, type ConnectionTransport, type ElementHandle, type Page } from '@cloudflare/puppeteer';
+import { maskUser, siteOf, type Vault } from './vault';
 
 declare global {
   namespace Cloudflare {
     interface Env {
       // Optional. Browserless API token: the backup browser when Cloudflare's can't start.
       BROWSERLESS_TOKEN?: string;
+      // Local testing only ("true"): the browser may open this machine's addresses. Never set in production.
+      BROWSER_ALLOW_PRIVATE?: string;
     }
   }
 }
@@ -47,7 +54,33 @@ export type BrowserArgs = {
   option?: unknown;
   direction?: unknown;
   part?: unknown;
+  fields?: unknown;
+  summary?: unknown;
 };
+
+// What secure_fill can put into a field; none of it is shown to the model.
+export const SECRET_KINDS = ['username', 'password', 'code', 'card_number', 'card_expiry', 'card_cvc', 'card_name'] as const;
+export type SecretKind = (typeof SECRET_KINDS)[number];
+
+// What the app is asked mid-run: a secure card for secrets, or approval of a purchase.
+export type Ask =
+  | { kind: 'secret'; site: string; fields: SecretKind[]; canSave: boolean }
+  | { kind: 'confirm'; site: string; summary: string };
+export type AskAnswer = { values: Record<string, string>; save: boolean; approved: boolean; cancelled: boolean };
+
+export type BrowserHooks = {
+  // Shows the question in the app and waits for the answer (null: no answer in time).
+  ask?: (q: Ask) => Promise<AskAnswer | null>;
+  vault?: Vault | null;
+  // Local testing only: let the browser open this machine's addresses.
+  allowPrivate?: boolean;
+};
+
+// Buttons that complete a purchase, payment, booking or sign-up: clicking one needs approval.
+const COMMITS =
+  /결제|구매|구입|주문하기|주문 완료|주문완료|송금|이체|예약하기|예약 확정|가입하기|회원가입|\bpay\b|pay now|place (your )?order|buy now|purchase|complete (your )?(order|purchase|booking)|confirm (order|payment|booking|purchase)|book now|subscribe|submit order|sign up|send money/i;
+// Links that only show lists or history ("주문내역", "order history").
+const BROWSES = /내역|목록|조회|history|list/i;
 
 export type BrowserStep = { text: string; visited?: { title: string; url: string } };
 
@@ -61,7 +94,7 @@ function blockedHost(host: string) {
   return !h.includes('.') && !h.includes(':');
 }
 
-export function checkUrl(raw: string): URL | string {
+export function checkUrl(raw: string, allowPrivate = false): URL | string {
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`);
@@ -70,7 +103,7 @@ export function checkUrl(raw: string): URL | string {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'Only http and https pages can be opened.';
   if (url.username || url.password) return 'Addresses with a user name or password are not allowed.';
-  if (blockedHost(url.hostname)) return 'That address is private or local and cannot be opened.';
+  if (!allowPrivate && blockedHost(url.hostname)) return 'That address is private or local and cannot be opened.';
   return url;
 }
 
@@ -99,7 +132,9 @@ const SNAPSHOT = `(() => {
         label += ' = "' + clean(el.selectedOptions[0] && el.selectedOptions[0].text) + '" options: ' + Array.from(el.options).slice(0, 20).map((o) => clean(o.text)).join(' | ');
       } else if (el.type === 'checkbox' || el.type === 'radio') {
         label += el.checked ? ' (checked)' : ' (not checked)';
-      } else if (el.type !== 'password' && clean(el.value)) {
+      } else if (el.hasAttribute('data-dm-secret')) {
+        label += ' (filled securely)';
+      } else if (el.type !== 'password' && !/^cc-|one-time-code/.test(el.getAttribute('autocomplete') || '') && clean(el.value)) {
         label += ' = "' + clean(el.value).slice(0, 60) + '"';
       }
     } else {
@@ -126,13 +161,28 @@ type Snapshot = { url: string; title: string; elements: string[]; text: string; 
 // In-page code for the element numbered `id` (as `e`); returns the expression's value.
 const onElement = (id: number, body: string) => `(() => { const e = document.querySelector('[data-dm="${id}"]'); if (!e) return null; ${body} })()`;
 
-// What a field is for, so nothing secret is typed into it.
-const FIELD_KIND = `const auto = (e.getAttribute('autocomplete') || '').toLowerCase();
+// What a field is for, so nothing secret is typed into it by the model.
+const FIELD_KIND = `if (e.hasAttribute('data-dm-secret')) return 'filled';
+  const auto = (e.getAttribute('autocomplete') || '').toLowerCase();
   const name = ((e.name || '') + ' ' + (e.id || '')).toLowerCase();
   if (e.type === 'password' || auto.includes('password')) return 'password';
   if (auto.startsWith('cc-') || /card.?num|cardnumber|cvc|cvv/.test(name)) return 'card';
   if (auto === 'one-time-code') return 'code';
   return 'ok';`;
+
+// The field's tag and type, to check that a secret goes where it belongs.
+const FIELD_INFO = `return { tag: e.tagName.toLowerCase(), type: (e.type || '').toLowerCase(), editable: !!e.isContentEditable };`;
+type FieldInfo = { tag: string; type: string; editable: boolean };
+
+function fits(kind: SecretKind, f: FieldInfo) {
+  if (f.tag !== 'input') return false;
+  if (kind === 'password') return f.type === 'password';
+  if (kind === 'username') return ['text', 'email', 'tel', ''].includes(f.type);
+  return ['text', 'tel', 'number', 'password', ''].includes(f.type);
+}
+
+// What a button or link says, to spot one that completes a purchase.
+const LABEL = `return ((e.innerText || '') + ' ' + (e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim().slice(0, 200);`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -145,11 +195,35 @@ export class AgentBrowser {
   private steps = 0;
   // Browser time this run may use (shorter on Browserless, whose sessions end at 2 minutes).
   private maxMs = MAX_BROWSER_MS;
+  // Time spent waiting for the user, which doesn't count against the run's browser time.
+  private waitedMs = 0;
+  // The user approved one commit (a purchase, booking…) on this page.
+  private approvedOn: string | null = null;
+  // Sites whose saved login was already tried this run: a second try asks the user (it may be outdated).
+  private vaultTried = new Set<string>();
 
   constructor(
     private env: Cloudflare.Env,
     private lang: 'en' | 'ko',
+    private hooks: BrowserHooks = {},
   ) {}
+
+  private async waitFor(q: Ask): Promise<AskAnswer | null> {
+    const t0 = Date.now();
+    try {
+      return (await this.hooks.ask?.(q)) ?? null;
+    } finally {
+      this.waitedMs += Date.now() - t0;
+    }
+  }
+
+  private siteHere() {
+    try {
+      return siteOf(new URL(this.page!.url()).hostname);
+    } catch {
+      return '';
+    }
+  }
 
   get started() {
     return this.browser !== null;
@@ -162,7 +236,8 @@ export class AgentBrowser {
     if (useCloudflare) {
       try {
         return await puppeteer.launch(this.env.BROWSER, {
-          keep_alive: 60_000,
+          // Long enough to wait for the user to enter a login or approve a purchase.
+          keep_alive: 240_000,
           ...(this.lang === 'ko' ? { location: 'KR' as const } : {}),
         });
       } catch (e) {
@@ -224,7 +299,7 @@ export class AgentBrowser {
       const type = req.resourceType();
       if (type === 'image' || type === 'media' || type === 'font') return void req.abort().catch(() => {});
       const url = req.url();
-      if (/^https?:/i.test(url) && typeof checkUrl(url) === 'string') return void req.abort().catch(() => {});
+      if (/^https?:/i.test(url) && typeof checkUrl(url, this.hooks.allowPrivate) === 'string') return void req.abort().catch(() => {});
       req.continue().catch(() => {});
     });
   }
@@ -291,13 +366,13 @@ export class AgentBrowser {
   async step(args: BrowserArgs): Promise<BrowserStep> {
     const action = String(args.action ?? '');
     if (++this.steps > MAX_BROWSER_STEPS) return { text: 'Browser step limit reached for this question. Answer with what you found.' };
-    if (this.started && Date.now() - this.startedAt > this.maxMs) {
+    if (this.started && Date.now() - this.startedAt - this.waitedMs > this.maxMs) {
       return { text: 'Browser time limit reached for this question. Answer with what you found.' };
     }
     if (action !== 'open' && !this.page) return { text: 'No page is open. Use action open with a url first.' };
 
     if (action === 'open') {
-      const url = checkUrl(String(args.url ?? ''));
+      const url = checkUrl(String(args.url ?? ''), this.hooks.allowPrivate);
       if (typeof url === 'string') return { text: url };
       const page = await this.open();
       try {
@@ -315,6 +390,15 @@ export class AgentBrowser {
       if (action === 'click') {
         const found = await this.element(page, args.element);
         if (typeof found === 'string') return { text: found };
+        const label = String((await page.evaluate(onElement(found.id, LABEL))) ?? '');
+        if (COMMITS.test(label) && !BROWSES.test(label)) {
+          if (this.approvedOn !== page.url()) {
+            return {
+              text: `"${label.slice(0, 80)}" looks like it completes a purchase, payment, booking or sign-up. First call browser with action confirm and a one-line summary (what, price, where); click it only after the user approves.`,
+            };
+          }
+          this.approvedOn = null;
+        }
         // Links that would open a new tab open here instead.
         await page.evaluate(onElement(found.id, "e.removeAttribute('target'); const a = e.closest('a'); if (a) a.removeAttribute('target'); return true;"));
         await found.el.click();
@@ -326,9 +410,10 @@ export class AgentBrowser {
         const found = await this.element(page, args.element);
         if (typeof found === 'string') return { text: found };
         const kind = await page.evaluate(onElement(found.id, FIELD_KIND));
+        if (kind === 'filled') return { text: 'That field was filled securely. Leave it as it is.' };
         if (kind !== 'ok') {
           return {
-            text: `That is a ${kind === 'card' ? 'payment card' : kind === 'code' ? 'verification code' : 'password'} field. Never type into it: tell the user to do this step themselves on the site.`,
+            text: `That is a ${kind === 'card' ? 'payment card' : kind === 'code' ? 'verification code' : 'password'} field. You can't type into it: use action secure_fill, which fills it without showing you the value.`,
           };
         }
         const text = String(args.text ?? '').slice(0, 2000);
@@ -372,6 +457,18 @@ export class AgentBrowser {
         await this.settle(page);
         return this.look(page);
       }
+      if (action === 'secure_fill') return await this.secureFill(page, args);
+      if (action === 'confirm') {
+        const summary = String(args.summary ?? '').trim().slice(0, 400);
+        if (!summary) return { text: 'Give summary: one line with what will happen, the price and the site.' };
+        if (!this.hooks.ask) return { text: 'Approval needs the app open. Tell the user to finish this step themselves on the site.' };
+        const answer = await this.waitFor({ kind: 'confirm', site: this.siteHere(), summary });
+        if (answer?.approved) {
+          this.approvedOn = page.url();
+          return { text: 'The user approved. Now click the button that completes it.' };
+        }
+        return { text: 'The user did not approve (declined or no answer). Do not complete it; ask what they want instead.' };
+      }
       if (action === 'read') {
         const snap = (await page.evaluate(SNAPSHOT)) as Snapshot;
         return { text: this.describe(snap, Number(args.part) || 1, '') };
@@ -380,7 +477,75 @@ export class AgentBrowser {
       console.error('browser step failed', action, String(e).slice(0, 300));
       return { text: `That did not work (${String(e).slice(0, 160)}). Look at the page again or try another way.` };
     }
-    return { text: 'Unknown action. Use open, click, type, select, scroll, back or read.' };
+    return { text: 'Unknown action. Use open, click, type, select, scroll, back, read, secure_fill or confirm.' };
+  }
+
+  // Types a login, verification code or card details into the page without the model seeing them:
+  // from the user's saved login for this site, or from the secure card the app shows.
+  private async secureFill(page: Page, args: BrowserArgs): Promise<BrowserStep> {
+    const raw = Array.isArray(args.fields) ? (args.fields as unknown[]) : [];
+    const fields = raw
+      .map((f) => ({ id: Number((f as { element?: unknown })?.element), kind: String((f as { kind?: unknown })?.kind) as SecretKind }))
+      .filter((f) => Number.isInteger(f.id) && f.id > 0 && SECRET_KINDS.includes(f.kind))
+      .slice(0, 6);
+    if (fields.length === 0) return { text: 'Give fields: a list of {element, kind}, kind one of ' + SECRET_KINDS.join(', ') + '.' };
+    for (const f of fields) {
+      const info = (await page.evaluate(onElement(f.id, FIELD_INFO))) as FieldInfo | null;
+      if (!info) return { text: `Element ${f.id} is no longer on the page. Look at the page again.` };
+      if (!fits(f.kind, info)) return { text: `Element ${f.id} is not a field for ${f.kind}. Pick the right field.` };
+    }
+
+    const site = this.siteHere();
+    const kinds = [...new Set(fields.map((f) => f.kind))];
+    const values: Partial<Record<SecretKind, string>> = {};
+    let from = 'entered by the user';
+    if (kinds.includes('password') && this.hooks.vault && !this.vaultTried.has(site)) {
+      this.vaultTried.add(site);
+      const saved = await this.hooks.vault.find(site);
+      if (saved) {
+        values.username = saved.username;
+        values.password = saved.password;
+        from = `from the saved login for ${site} (${maskUser(saved.username)})`;
+      }
+    }
+    const missing = kinds.filter((k) => values[k] === undefined);
+    let save = false;
+    if (missing.length > 0) {
+      if (!this.hooks.ask) return { text: 'Secure input needs the app open. Tell the user to try again in the app.' };
+      // A login is asked as a pair, so it can be saved.
+      const asked = missing.includes('password') && !missing.includes('username') && values.username === undefined ? [...missing, 'username' as const] : missing;
+      const answer = await this.waitFor({ kind: 'secret', site, fields: asked, canSave: !!this.hooks.vault && asked.includes('password') });
+      if (!answer || answer.cancelled) return { text: 'The user did not enter it (cancelled or no answer). Ask what they want to do instead.' };
+      for (const k of asked) {
+        const v = answer.values[k];
+        if (typeof v !== 'string' || !v) return { text: `The user left ${k} empty. Ask whether to try again.` };
+        values[k] = v;
+      }
+      save = answer.save;
+    }
+    // The page must still be the site the values were given for.
+    if (this.siteHere() !== site) return { text: 'The page changed while waiting. Look at the page again and retry.' };
+
+    for (const f of fields) {
+      const el = await page.$(`[data-dm="${f.id}"]`);
+      if (!el) return { text: `Element ${f.id} is no longer on the page. Look at the page again.` };
+      // Marked so later page views show the field as filled, never its value.
+      await page.evaluate(onElement(f.id, "e.setAttribute('data-dm-secret', '1'); e.value = ''; return true;"));
+      await el.type(values[f.kind]!, { delay: 5 });
+    }
+    let saved = '';
+    if (save && values.username && values.password && this.hooks.vault) {
+      saved = (await this.hooks.vault.save(site, { username: values.username, password: values.password }))
+        ? ` The login is saved for next time.`
+        : ' Saving the login failed; tell the user it was used but not saved.';
+    }
+    if (args.submit === true) {
+      await page.keyboard.press('Enter');
+      await this.settle(page);
+      await this.followNewTab();
+    }
+    const filled = fields.map((f) => `${f.kind} into [${f.id}]`).join(', ');
+    return this.look(this.page!, `Filled ${filled}, ${from}. The values are hidden from you.${saved}`);
   }
 
   async close() {
@@ -399,11 +564,11 @@ export const browserTool = {
   function: {
     name: 'browser',
     description:
-      'Use a real web browser, one step per call: open a page, click, type, select, scroll, go back or read more. Every step returns the page as text (address, title, part of its text) and numbered buttons, links and fields on screen; use those numbers as element. The browser is signed out of everything.',
+      'Use a real web browser, one step per call: open a page, click, type, select, scroll, go back or read more. Every step returns the page as text (address, title, part of its text) and numbered buttons, links and fields on screen; use those numbers as element. secure_fill fills logins, verification codes and card details without showing them to you; confirm asks the user to approve a purchase, payment, booking or sign-up before you click it.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'type', 'select', 'scroll', 'back', 'read'] },
+        action: { type: 'string', enum: ['open', 'click', 'type', 'select', 'scroll', 'back', 'read', 'secure_fill', 'confirm'] },
         url: { type: 'string', description: 'open: the page address.' },
         element: { type: 'integer', description: 'click, type, select: the number shown before the element in the last page view.' },
         text: { type: 'string', description: 'type: what to type into the field.' },
@@ -411,6 +576,17 @@ export const browserTool = {
         option: { type: 'string', description: 'select: the option to pick, as shown.' },
         direction: { type: 'string', enum: ['down', 'up'], description: 'scroll: which way. Default down.' },
         part: { type: 'integer', description: 'read: which part of the page text (from 1).' },
+        fields: {
+          type: 'array',
+          description:
+            'secure_fill: the fields to fill and what goes in each. Values come from the user\'s saved login or a secure card in the app; you never see them.',
+          items: {
+            type: 'object',
+            properties: { element: { type: 'integer' }, kind: { type: 'string', enum: [...SECRET_KINDS] } },
+            required: ['element', 'kind'],
+          },
+        },
+        summary: { type: 'string', description: 'confirm: one line for the user: what will happen, the price and the site.' },
       },
       required: ['action'],
     },

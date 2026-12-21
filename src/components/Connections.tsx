@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
 import { Pill, Section, TabScreen, ui } from '@/components/kit';
+import { SavedLogins } from '@/components/SavedLogins';
 import { AppToolkit, fetchAppCatalog } from '@/lib/agent';
 import { asAppResult } from '@/lib/apps';
 import { asGoogleResult } from '@/lib/google';
@@ -193,6 +194,7 @@ export function Connections() {
           <View style={styles.list}>{available.map(serviceRow)}</View>
         </>
       )}
+      <SavedLogins />
       {apps?.available && (
         <>
           <Section>{t.connections.moreApps}</Section>

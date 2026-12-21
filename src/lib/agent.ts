@@ -235,7 +235,14 @@ function trim(history: AgentTurn[]) {
 }
 
 // While an answer is being made: the text written so far, or the tool the agent is using.
-export type AgentProgress = { text: string; tool?: string; query?: string };
+// What the agent asks mid-run: login, code or card details in a secure card (the values go
+// straight to the Worker's browser, never into the chat), or approval before a purchase.
+export type SecretKind = 'username' | 'password' | 'code' | 'card_number' | 'card_expiry' | 'card_cvc' | 'card_name';
+export type AgentAsk = { id: string; seconds: number } & (
+  | { kind: 'secret'; site: string; fields: SecretKind[]; canSave: boolean }
+  | { kind: 'confirm'; site: string; summary: string }
+);
+export type AgentProgress = { text: string; tool?: string; query?: string; ask?: AgentAsk };
 
 function toReply(data: Partial<Omit<AgentReply, 'usage'>> & { usage?: unknown }): AgentReply | null {
   if (!data.text) return null;
@@ -261,17 +268,23 @@ type StreamEvent =
   | { type: 'text'; text: string }
   | { type: 'status'; tool: string; query?: string }
   | { type: 'done'; reply: Partial<Omit<AgentReply, 'usage'>> & { usage?: unknown } }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: string }
+  | { type: 'ask'; id: string; ask: Omit<AgentAsk, 'id' | 'seconds'>; seconds: number }
+  | { type: 'ask_done'; id: string }
+  | { type: 'waiting' };
 
-// Reads the Worker's server-sent events until the final reply.
-async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: AgentProgress) => void): Promise<AgentReply> {
+// Reads the Worker's server-sent events until the final reply. `alive` is called whenever
+// anything arrives, so a run that waits for the user doesn't time out.
+async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: AgentProgress) => void, alive: () => void): Promise<AgentReply> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
+  let ask: AgentAsk | undefined;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    alive();
     buffer += decoder.decode(value, { stream: true });
     const events = buffer.split('\n\n');
     buffer = events.pop() ?? '';
@@ -286,9 +299,15 @@ async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: Agen
       }
       if (e.type === 'text') {
         text = e.text;
-        onProgress({ text });
+        onProgress({ text, ask });
       } else if (e.type === 'status') {
-        onProgress({ text, tool: e.tool, query: e.query });
+        onProgress({ text, tool: e.tool, query: e.query, ask });
+      } else if (e.type === 'ask') {
+        ask = { ...e.ask, id: e.id, seconds: e.seconds } as AgentAsk;
+        onProgress({ text, ask });
+      } else if (e.type === 'ask_done') {
+        if (ask?.id === e.id) ask = undefined;
+        onProgress({ text, ask });
       } else if (e.type === 'done') {
         const reply = toReply(e.reply);
         if (reply) return reply;
@@ -312,7 +331,11 @@ export async function askAgent(
   // Signed-in users send their Supabase access token; the Worker checks it and counts limits per account.
   const token = await accessToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  };
 
   try {
     // expo/fetch can read a response as it arrives on iOS and Android; on the web it is the browser's fetch.
@@ -324,7 +347,7 @@ export async function askAgent(
     });
 
     if (res.ok && onProgress && res.body && res.headers.get('content-type')?.includes('text/event-stream')) {
-      return await readStream(res.body as ReadableStream<Uint8Array>, onProgress);
+      return await readStream(res.body as ReadableStream<Uint8Array>, onProgress, alive);
     }
     const data = (await res.json().catch(() => ({}))) as Partial<Omit<AgentReply, 'usage'>> & { error?: string; usage?: unknown };
     const reply = res.ok ? toReply(data) : null;
@@ -335,5 +358,24 @@ export async function askAgent(
     throw new AgentError(controller.signal.aborted ? 'timeout' : 'network');
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Sends the answer to a secure card to the run that is waiting for it. Values go over HTTPS to
+// the Worker only; they are never put in the conversation or stored in the app.
+export async function answerAsk(
+  id: string,
+  answer: { values?: Record<string, string>; save?: boolean; approved?: boolean; cancelled?: boolean },
+): Promise<'ok' | 'expired' | 'failed'> {
+  const token = await accessToken();
+  try {
+    const res = await fetch(`${AGENT_URL}/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ id, ...answer }),
+    });
+    return res.ok ? 'ok' : res.status === 410 ? 'expired' : 'failed';
+  } catch {
+    return 'failed';
   }
 }
