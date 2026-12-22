@@ -142,6 +142,8 @@ type Chat = {
   // The answer being written in the open conversation: text so far, or the tool in use.
   live: AgentProgress | null;
   send: (text: string, images?: ChatImage[]) => void;
+  // Starts a new conversation with this message (from a suggestion elsewhere in the app).
+  sendNew: (text: string) => void;
   open: (id: string) => void;
   startNew: () => void;
   // Approve (run) or cancel a card the agent prepared. Once every card in the message is decided,
@@ -159,7 +161,7 @@ const ChatContext = createContext<Chat | null>(null);
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { t, lang } = useT();
-  const { services, agents, setUsage, refreshUsage, google, apps, connect, connectApp, connectionLimit } = useWorkspace();
+  const { services, setUsage, refreshUsage, google, apps, connect, connectApp, connectionLimit } = useWorkspace();
   const { demo, session } = useAuth();
   const userId = session?.user.id ?? null;
   // Demo mode (no Supabase project) shows sample conversations; real accounts start empty.
@@ -286,6 +288,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   };
 
   const send = (raw: string, images?: ChatImage[]) => ask(currentId, raw, images);
+  const sendNew = (raw: string) => ask(null, raw);
 
   const openFromAgent: Chat['openFromAgent'] = (id, title, reply) => {
     if (conversations.some((c) => c.id === id)) return select(id);
@@ -360,9 +363,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     });
     const serviceList = services.map((s) => ({ id: s.id, name: s.name, connected: s.connected }));
 
-    const on = (id: string) => agents.find((a) => a.id === id)?.running ?? true;
     setProgress(null);
-    askAgent(history, lang, serviceList, { research: on('research'), mail: on('mail'), schedule: on('schedule') }, (p) =>
+    askAgent(history, lang, serviceList, { research: true, mail: true, schedule: true }, (p) =>
       setProgress({ ...p, conversation: target }),
     )
       .then((answer) => {
@@ -505,6 +507,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         thinking,
         live: thinking && progress && progress.conversation === currentId ? progress : null,
         send,
+        sendNew,
         open: select,
         startNew: () => select(null),
         decide,

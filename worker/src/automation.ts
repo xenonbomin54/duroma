@@ -1,4 +1,4 @@
-// Briefings and drafts that run without the app open: a daily briefing (UTC midnight) and drafts
+// Briefings and drafts that run without the app open: a daily briefing (at the user's hour) and drafts
 // for new mail. One Durable Object per user keeps their settings, what was already looked at, and
 // the results the app shows; a KV index (`auto:<uid>`, written only when settings change) tells the
 // cron which users to run. The work itself (reading mail, asking the model) is the agent's, passed
@@ -12,6 +12,8 @@ export type Settings = {
   drafts: boolean;
   lang: Lang;
   timeZone: string;
+  // The briefing's hour in the user's own time zone (0-23).
+  hour: number;
   // Paid (no limits): drafts are checked every 10 minutes with no daily cap.
   unlimited: boolean;
 };
@@ -44,7 +46,7 @@ const ITEM_DAYS = 14;
 // Manual "run now" on the free plan: this many per UTC day.
 const FREE_MANUAL_RUNS = 1;
 
-export const DEFAULT_SETTINGS: Settings = { briefing: false, drafts: false, lang: 'ko', timeZone: 'Asia/Seoul', unlimited: false };
+export const DEFAULT_SETTINGS: Settings = { briefing: false, drafts: false, lang: 'ko', timeZone: 'Asia/Seoul', hour: 9, unlimited: false };
 const indexKey = (uid: string) => `auto:${uid}`;
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -59,7 +61,9 @@ export class Automation extends DurableObject<Cloudflare.Env> {
   async save(uid: string, next: Settings): Promise<Settings> {
     await this.ctx.storage.put('settings', next);
     if (next.briefing || next.drafts) {
-      await this.env.GOOGLE_TOKENS.put(indexKey(uid), '1', { metadata: { briefing: next.briefing, drafts: next.drafts, unlimited: next.unlimited } });
+      await this.env.GOOGLE_TOKENS.put(indexKey(uid), '1', {
+        metadata: { briefing: next.briefing, drafts: next.drafts, unlimited: next.unlimited, hour: next.hour, tz: next.timeZone },
+      });
     } else {
       await this.env.GOOGLE_TOKENS.delete(indexKey(uid));
     }
@@ -144,20 +148,42 @@ export class Automation extends DurableObject<Cloudflare.Env> {
 
 export const automationFor = (env: Cloudflare.Env, uid: string) => env.AUTOMATION.get(env.AUTOMATION.idFromName(uid));
 
-// The cron: every 10 minutes. Briefings at 00:00 UTC; drafts every run for paid users and once an
-// hour on the free plan.
+// The local hour and minute of an instant in a time zone (cached per zone for one cron run).
+function localClock(at: Date, tz: string, cache: Map<string, [number, number]>): [number, number] {
+  let v = cache.get(tz);
+  if (!v) {
+    try {
+      const p = Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(at).map((x) => [x.type, x.value]),
+      );
+      v = [+p.hour % 24, +p.minute];
+    } catch {
+      v = [at.getUTCHours(), at.getUTCMinutes()];
+    }
+    cache.set(tz, v);
+  }
+  return v;
+}
+
+// The cron: every 10 minutes. Briefings at each user's chosen hour in their time zone (older
+// entries without one: 00:00 UTC); drafts every run for paid users and once an hour on the free plan.
 export async function cron(env: Cloudflare.Env, at: Date) {
   const minute = at.getUTCMinutes();
-  const hour = at.getUTCHours();
-  const briefingTime = hour === 0 && minute < 10;
+  const clocks = new Map<string, [number, number]>();
+  const isBriefingTime = (m: { hour?: number; tz?: string }) => {
+    if (typeof m.hour !== 'number' || !m.tz) return at.getUTCHours() === 0 && minute < 10;
+    const [h, min] = localClock(at, m.tz, clocks);
+    return h === m.hour && min < 10;
+  };
   const freeDraftTime = minute < 10;
   const users: { uid: string; kind: JobKind }[] = [];
   let cursor: string | undefined;
   do {
-    const page = await env.GOOGLE_TOKENS.list<{ briefing?: boolean; drafts?: boolean; unlimited?: boolean }>({ prefix: 'auto:', cursor });
+    const page = await env.GOOGLE_TOKENS.list<{ briefing?: boolean; drafts?: boolean; unlimited?: boolean; hour?: number; tz?: string }>({ prefix: 'auto:', cursor });
     for (const k of page.keys) {
       const uid = k.name.slice('auto:'.length);
       const m = k.metadata ?? {};
+      const briefingTime = !!m.briefing && isBriefingTime(m);
       if (m.briefing && briefingTime) users.push({ uid, kind: 'briefing' });
       // Not in the same run as the briefing, which already drafts replies.
       if (m.drafts && !(m.briefing && briefingTime) && (m.unlimited || freeDraftTime)) users.push({ uid, kind: 'drafts' });

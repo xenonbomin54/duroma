@@ -1,139 +1,231 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Pill, Section, ui } from '@/components/kit';
 import { Text } from '@/components/Text';
-import {
-  AutomationState,
-  deleteAutomationItem,
-  fetchAutomation,
-  markAutomationOpened,
-  runAutomationNow,
-  saveAutomation,
-} from '@/lib/agent';
-import { timeAgo, useChat } from '@/lib/chat';
-import { useT } from '@/lib/i18n';
-import { colors } from '@/theme/type';
+import { preview, useAutomation } from '@/lib/automation';
+import { timeAgo } from '@/lib/chat';
+import { Lang, useT } from '@/lib/i18n';
+import { useWorkspace } from '@/lib/workspace';
+import { colors, font } from '@/theme/type';
 
+const HOURS = [6, 7, 8, 9, 10, 12, 18, 21];
 const SHOWN = 5;
-const zone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    return 'Asia/Seoul';
-  }
+
+export const hourLabel = (hour: number, lang: Lang) => {
+  const d = new Date();
+  d.setHours(hour, 0, 0, 0);
+  return d.toLocaleTimeString(lang === 'ko' ? 'ko-KR' : 'en-US', { hour: 'numeric' });
 };
 
-// The daily briefing (00:00 UTC) and reply drafts for new mail, made by the agent on its own.
-// Each result opens as a conversation with its draft cards.
-export function Automation({ onOpen }: { onOpen: () => void }) {
+// Whether anything the briefing reads is connected (mail, calendar, or an app).
+export function useBriefingReady() {
+  const { services, apps } = useWorkspace();
+  return services.some((s) => s.connected && ['gmail', 'calendar', 'naver'].includes(s.id)) || (apps?.connected.length ?? 0) > 0;
+}
+
+// The dashboard's top card: the newest briefing to read, when it comes, and getting one now.
+export function BriefingCard({ onOpen, onConnect }: { onOpen: () => void; onConnect: () => void }) {
   const { t, lang } = useT();
   const s = t.automation;
-  const { openFromAgent } = useChat();
-  const [state, setState] = useState<AutomationState | null>(null);
-  const [running, setRunning] = useState<'briefing' | 'drafts' | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchAutomation().then(setState);
-  }, []);
-
+  const { state, hour, briefing, running, notice, set, runNow, open } = useAutomation();
+  const ready = useBriefingReady();
+  const [picking, setPicking] = useState(false);
   if (!state) return null;
-  const { settings, items, plan } = state;
-  // 00:00 UTC in the user's own clock.
-  const now = new Date();
-  const briefingAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toLocaleTimeString(
-    lang === 'ko' ? 'ko-KR' : 'en-US',
-    { hour: 'numeric', minute: '2-digit' },
-  );
-
-  const toggle = async (key: 'briefing' | 'drafts') => {
-    const next = !settings[key];
-    setState({ ...state, settings: { ...settings, [key]: next } });
-    const saved = await saveAutomation({ [key]: next, lang, timeZone: zone() });
-    setState((old) => (old ? { ...old, settings: saved ?? { ...old.settings, [key]: !next } } : old));
-  };
-
-  const runNow = async (kind: 'briefing' | 'drafts') => {
-    if (running) return;
-    setRunning(kind);
-    setNotice(null);
-    // The briefing is written in the language and time zone in use now.
-    await saveAutomation({ lang, timeZone: zone() });
-    const { result, items: list } = await runAutomationNow(kind);
-    setRunning(null);
-    if (list) setState((old) => (old ? { ...old, items: list } : old));
-    if (result !== 'ok') setNotice(result === 'limit' ? s.limit : result === 'empty' ? s.nothing : result === 'busy' ? s.busy : s.failed);
-  };
-
-  const open = (id: string) => {
-    const item = items.find((i) => i.id === id);
-    if (!item) return;
-    if (!item.opened) {
-      markAutomationOpened(id);
-      setState({ ...state, items: items.map((i) => (i.id === id ? { ...i, opened: true } : i)) });
-    }
-    openFromAgent(item.id, item.title, item);
+  const on = state.settings.briefing;
+  const time = hourLabel(hour, lang);
+  const noticeText = notice === 'limit' ? s.limit : notice === 'empty' ? s.nothing : notice === 'busy' ? s.busy : notice === 'failed' ? s.failed : null;
+  const read = (id: string) => {
+    open(id);
     onOpen();
   };
 
-  const remove = async (id: string) => {
-    if (await deleteAutomationItem(id)) setState((old) => (old ? { ...old, items: old.items.filter((i) => i.id !== id) } : old));
-  };
+  return (
+    <View style={[ui.box, styles.card]}>
+      <View style={styles.head}>
+        <Text style={styles.title}>{s.today}</Text>
+        {on ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={s.pickTime}
+            accessibilityState={{ expanded: picking }}
+            onPress={() => setPicking((v) => !v)}
+            hitSlop={8}
+          >
+            <Text style={styles.when}>
+              {s.every(time)} {picking ? '▴' : '▾'}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
 
-  const rows = [
-    { key: 'briefing' as const, name: s.briefing, note: s.briefingNote(briefingAt) },
-    { key: 'drafts' as const, name: s.drafts, note: plan.unlimited ? s.draftsPaid : s.draftsFree(plan.freeDraftsPerDay) },
-  ];
+      {picking && on ? (
+        <View style={styles.hours}>
+          {HOURS.map((h) => (
+            <Pill
+              key={h}
+              role="button"
+              on={h === hour}
+              label={hourLabel(h, lang)}
+              onPress={() => {
+                set({ hour: h });
+                setPicking(false);
+              }}
+            />
+          ))}
+          <Pressable accessibilityRole="button" onPress={() => (set({ briefing: false }), setPicking(false))} hitSlop={6} style={styles.offLink}>
+            <Text style={styles.subtle}>{s.turnOff}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {briefing ? (
+        <Pressable accessibilityRole="button" onPress={() => read(briefing.id)} style={({ pressed }) => [styles.latest, pressed && ui.pressed]}>
+          <View style={styles.latestHead}>
+            {!briefing.opened ? <View style={styles.dot} /> : null}
+            <Text style={ui.strong} numberOfLines={1}>
+              {briefing.title}
+            </Text>
+            <Text style={ui.small}>{timeAgo(briefing.createdAt, t)}</Text>
+          </View>
+          <Text style={styles.preview} numberOfLines={3}>
+            {preview(briefing.text, 220)}
+          </Text>
+          <Text style={styles.link}>
+            {s.open}
+            {briefing.actions.length > 0 ? ` · ${s.drafted(briefing.actions.length)}` : ''} →
+          </Text>
+        </Pressable>
+      ) : (
+        <Text style={styles.note}>{!ready ? s.needsConnect : on ? s.firstAt(time) : s.offNote}</Text>
+      )}
+
+      <View style={styles.actions}>
+        {!ready ? (
+          <Pill role="button" on label={s.goConnect} onPress={onConnect} />
+        ) : !on ? (
+          <Pill role="button" on label={s.turnOn} onPress={() => set({ briefing: true })} />
+        ) : null}
+        {ready ? (
+          <Pressable accessibilityRole="button" onPress={() => runNow('briefing')} disabled={!!running} hitSlop={6}>
+            <Text style={[styles.subtle, running === 'briefing' && { color: colors.black }]}>
+              {running === 'briefing' ? s.running : briefing ? s.again : s.runNow}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {noticeText ? <Text style={[ui.small, styles.notice]}>{noticeText}</Text> : null}
+    </View>
+  );
+}
+
+// Everything else the agent did on its own (reply drafts, earlier briefings), with the drafts switch.
+export function AutoResults({ onOpen }: { onOpen: () => void }) {
+  const { t } = useT();
+  const s = t.automation;
+  const { state, briefing, set, open, remove } = useAutomation();
+  const ready = useBriefingReady();
+  if (!state || !ready) return null;
+  const { settings, plan } = state;
+  const rest = state.items.filter((i) => i.id !== briefing?.id).slice(0, SHOWN);
 
   return (
     <>
-      <Section>{s.title}</Section>
+      <Section>{s.results}</Section>
       <View style={styles.list}>
-        {rows.map((r) => (
-          <View key={r.key} style={[ui.box, styles.setting]}>
-            <View style={styles.text}>
-              <Text style={ui.strong}>{r.name}</Text>
-              <Text style={ui.small}>{r.note}</Text>
-              <Pressable accessibilityRole="button" onPress={() => runNow(r.key)} disabled={!!running} hitSlop={6}>
-                <Text style={styles.link}>{running === r.key ? s.running : s.runNow}</Text>
-              </Pressable>
-            </View>
-            <Pill on={settings[r.key]} label={settings[r.key] ? s.on : s.off} accessibilityLabel={r.name} onPress={() => toggle(r.key)} />
+        <View style={[ui.box, styles.setting]}>
+          <View style={styles.text}>
+            <Text style={ui.strong}>{s.draftsShort}</Text>
+            <Text style={ui.small}>{plan.unlimited ? s.draftsPaid : s.draftsFree(plan.freeDraftsPerDay)}</Text>
+          </View>
+          <Pill on={settings.drafts} label={settings.drafts ? s.on : s.off} accessibilityLabel={s.draftsShort} onPress={() => set({ drafts: !settings.drafts })} />
+        </View>
+        {rest.map((i) => (
+          <View key={i.id} style={[ui.box, styles.row]}>
+            <Pressable accessibilityRole="button" onPress={() => (open(i.id), onOpen())} style={styles.open}>
+              <View style={[styles.dot, i.opened && styles.dotRead]} />
+              <View style={styles.text}>
+                <Text style={ui.strong} numberOfLines={1}>
+                  {i.title}
+                </Text>
+                <Text style={ui.small} numberOfLines={1}>
+                  {[timeAgo(i.createdAt, t), i.actions.length > 0 ? s.drafted(i.actions.length) : null].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${s.remove} ${i.title}`} onPress={() => remove(i.id)} hitSlop={8}>
+              <Text style={ui.small}>{s.remove}</Text>
+            </Pressable>
           </View>
         ))}
-        {!plan.unlimited ? <Text style={ui.small}>{s.freeNote}</Text> : null}
-        {notice ? <Text style={ui.small}>{notice}</Text> : null}
-        {items.length === 0 ? (
-          <Text style={ui.small}>{s.empty}</Text>
-        ) : (
-          items.slice(0, SHOWN).map((i) => (
-            <View key={i.id} style={[ui.box, styles.row]}>
-              <Pressable accessibilityRole="button" onPress={() => open(i.id)} style={styles.open}>
-                <View style={[styles.dot, !i.opened && styles.dotNew]} />
-                <View style={styles.text}>
-                  <Text style={ui.strong} numberOfLines={1}>
-                    {i.title}
-                  </Text>
-                  <Text style={ui.small} numberOfLines={1}>
-                    {[timeAgo(i.createdAt, t), i.actions.length > 0 ? s.drafted(i.actions.length) : null].filter(Boolean).join(' · ')}
-                  </Text>
-                </View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${s.remove} ${i.title}`} onPress={() => remove(i.id)} hitSlop={8}>
-                <Text style={ui.small}>{s.remove}</Text>
-              </Pressable>
-            </View>
-          ))
-        )}
       </View>
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  card: {
+    marginTop: 24,
+    padding: 16,
+    gap: 12,
+  },
+  head: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  title: {
+    ...font(16, 'medium', 19),
+    color: colors.black,
+  },
+  when: {
+    ...font(13, 'regular', 16),
+    color: colors.black,
+  },
+  hours: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    alignItems: 'center',
+  },
+  offLink: {
+    marginLeft: 4,
+  },
+  latest: {
+    gap: 6,
+  },
+  latestHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  preview: {
+    ...font(14, 'light', 20),
+    color: colors.black,
+  },
+  link: {
+    ...font(13, 'medium', 16),
+    color: colors.black,
+    marginTop: 2,
+  },
+  note: {
+    ...font(14, 'light', 20),
+    color: colors.black,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  subtle: {
+    ...font(13, 'regular', 16),
+    color: colors.caption,
+    textDecorationLine: 'underline',
+  },
+  notice: {
+    marginTop: -4,
+  },
   list: {
     gap: 10,
-    marginTop: 10,
   },
   setting: {
     flexDirection: 'row',
@@ -143,7 +235,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   row: {
-    minHeight: 64,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
@@ -160,20 +252,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  link: {
-    marginTop: 4,
-    fontSize: 13,
-    textDecorationLine: 'underline',
-    color: colors.black,
-  },
   dot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    borderWidth: 1,
-    borderColor: colors.black,
-  },
-  dotNew: {
     backgroundColor: colors.black,
+  },
+  dotRead: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.caption,
   },
 });

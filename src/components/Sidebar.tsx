@@ -13,7 +13,18 @@ const RECENT = 20;
 export const SIDEBAR_WIDTH = 272;
 
 // The PC web layout's left column: new chat, the tabs, recent chats, and the account.
-export function Sidebar({ tabs, tab, onTab }: { tabs: readonly SidebarTab[]; tab: SidebarTab['key']; onTab: (k: SidebarTab['key']) => void }) {
+export function Sidebar({
+  tabs,
+  tab,
+  onTab,
+  badge,
+}: {
+  tabs: readonly SidebarTab[];
+  tab: SidebarTab['key'];
+  onTab: (k: SidebarTab['key']) => void;
+  // A tab with something new (unread briefings on the dashboard).
+  badge?: SidebarTab['key'] | null;
+}) {
   const { t, lang } = useT();
   const { conversations, current, open, startNew, loaded } = useChat();
   const { demo, signOut } = useAuth();
@@ -47,6 +58,7 @@ export function Sidebar({ tabs, tab, onTab }: { tabs: readonly SidebarTab[]; tab
             >
               <Image source={on ? item.active : item.inactive} style={styles.navIcon} />
               <Text style={[styles.navLabel, on && styles.bold]}>{t.tabs[item.key]}</Text>
+              {badge === item.key && !on ? <View style={styles.badge} /> : null}
             </Pressable>
           );
         })}
@@ -158,6 +170,13 @@ const styles = StyleSheet.create({
     color: colors.black,
   },
   bold: { ...font(14, 'semibold', 17) },
+  badge: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.black,
+    marginLeft: 'auto',
+  },
   heading: {
     ...font(12, 'medium', 15),
     color: colors.caption,

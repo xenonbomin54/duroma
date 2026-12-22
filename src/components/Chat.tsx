@@ -8,6 +8,7 @@ import { Pill, ui } from '@/components/kit';
 import { Markdown } from '@/components/Markdown';
 import { NaverConnect } from '@/components/NaverConnect';
 import { SecureAsk } from '@/components/SecureAsk';
+import { preview, useAutomation } from '@/lib/automation';
 import { isNote, noteLine, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
 import { useWorkspace } from '@/lib/workspace';
@@ -19,6 +20,7 @@ export function Chat() {
   // The chat card whose Naver Mail form is open.
   const [naverForm, setNaverForm] = useState<string | null>(null);
   const { services, apps } = useWorkspace();
+  const { briefing, open: openAuto } = useAutomation();
   const scroll = useRef<ScrollViewInstance>(null);
   const chrome = useChromeInsets();
   const messages = current?.messages ?? [];
@@ -33,11 +35,39 @@ export function Chat() {
   if (!loaded) return null;
 
   if (messages.length === 0) {
+    // Suggestions follow what is connected, so each one works.
+    const caps = t.dashboard.caps;
+    const has = (ids: string[]) => services.some((x) => x.connected && ids.includes(x.id));
+    const firstApp = apps?.connected[0]?.name;
+    const suggestions = [
+      has(['gmail', 'naver']) ? caps.mail.prompt : null,
+      has(['calendar']) ? caps.schedule.prompt : null,
+      firstApp ? caps.apps.prompt(firstApp) : null,
+      caps.research.prompt,
+      caps.browser.prompt,
+    ]
+      .filter((x): x is string => !!x)
+      .slice(0, 4);
+    // Today's briefing, until it has been read.
+    const fresh = briefing && !briefing.opened ? briefing : null;
     return (
       <View style={[styles.empty, { paddingTop: chrome.top, paddingBottom: chrome.bottom + 28 }]}>
+        {fresh ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => openAuto(fresh.id)}
+            style={({ pressed }) => [ui.box, styles.brief, pressed && styles.chipPressed]}
+          >
+            <Text style={styles.briefLabel}>{t.automation.arrived}</Text>
+            <Text style={styles.briefText} numberOfLines={2}>
+              {preview(fresh.text, 120)}
+            </Text>
+            <Text style={styles.briefOpen}>{t.automation.open} →</Text>
+          </Pressable>
+        ) : null}
         <Text style={styles.prompt}>{t.chat.prompt}</Text>
         <View style={styles.chips}>
-          {t.chat.suggestions.map((s) => (
+          {suggestions.map((s) => (
             <Pressable
               key={s}
               accessibilityRole="button"
@@ -231,6 +261,25 @@ const styles = StyleSheet.create({
     ...font(28, 'medium', 34),
     color: colors.black,
     textAlign: 'center',
+  },
+  brief: {
+    alignSelf: 'stretch',
+    padding: 16,
+    gap: 6,
+    marginBottom: 'auto',
+    marginTop: 24,
+  },
+  briefLabel: {
+    ...font(14, 'medium', 17),
+    color: colors.black,
+  },
+  briefText: {
+    ...font(14, 'light', 20),
+    color: colors.black,
+  },
+  briefOpen: {
+    ...font(13, 'medium', 16),
+    color: colors.black,
   },
   chips: {
     flexDirection: 'row',

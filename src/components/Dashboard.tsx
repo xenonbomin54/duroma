@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Automation } from '@/components/Automation';
+import { AutoResults, BriefingCard } from '@/components/Automation';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { divider, Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { timeAgo, useChat } from '@/lib/chat';
 import { useT } from '@/lib/i18n';
+import { useAutomation } from '@/lib/automation';
 import { useProfile } from '@/lib/profile';
-import { useWorkspace } from '@/lib/workspace';
+import { appServices, googleServices, useWorkspace } from '@/lib/workspace';
 import { colors, font, weight } from '@/theme/type';
 
 const CHART_HEIGHT = 110;
@@ -23,23 +24,26 @@ const clock = (ts: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export function Dashboard({ onOpen }: { onOpen: () => void }) {
+export function Dashboard({ onOpen, onConnect }: { onOpen: () => void; onConnect: () => void }) {
   const { t } = useT();
+  const d = t.dashboard;
   const { profile } = useProfile();
-  const { agents, toggleAgent, usage, refreshUsage, available: isAvailable, google } = useWorkspace();
+  const { services, apps, usage, refreshUsage } = useWorkspace();
+  const { conversations, loaded, open, sendNew } = useChat();
+  const { refresh } = useAutomation();
+  const [selected, setSelected] = useState(DAYS - 1);
 
-  // Fresh search count whenever the dashboard opens.
+  // Fresh search count and results whenever the dashboard opens.
   useEffect(() => {
     refreshUsage();
-  }, [refreshUsage]);
-  const { conversations, loaded } = useChat();
-  const [selected, setSelected] = useState(DAYS - 1);
+    refresh();
+  }, [refreshUsage, refresh]);
 
   // Everything below comes from the account's conversations: a "task" is an answer from the agent
   // (error notices don't count), a search is an answer that came with web sources.
   const { tasksDone, searches, week, recent } = useMemo(() => {
     const answers = conversations.flatMap((c) =>
-      c.messages.filter((m) => m.from === 'agent' && !m.failed).map((m) => ({ ...m, title: c.title })),
+      c.messages.filter((m) => m.from === 'agent' && !m.failed).map((m) => ({ ...m, title: c.title, conversation: c.id })),
     );
     const today = startOfDay(Date.now());
     const days = Array.from({ length: DAYS }, (_, i) => {
@@ -48,51 +52,106 @@ export function Dashboard({ onOpen }: { onOpen: () => void }) {
       return { start, weekday: (new Date(start).getDay() + 6) % 7, count: 0 };
     });
     for (const a of answers) {
-      const day = days.find((d) => d.start === startOfDay(a.at));
+      const day = days.find((x) => x.start === startOfDay(a.at));
       if (day) day.count++;
     }
+    // One line per conversation: its latest answer.
+    const latest = new Map<string, (typeof answers)[number]>();
+    for (const a of answers) if ((latest.get(a.conversation)?.at ?? 0) < a.at) latest.set(a.conversation, a);
     return {
       tasksDone: answers.length,
       searches: answers.filter((a) => (a.sources?.length ?? 0) > 0).length,
       week: days,
-      recent: [...answers].sort((a, b) => b.at - a.at).slice(0, RECENT),
+      recent: [...latest.values()].sort((a, b) => b.at - a.at).slice(0, RECENT),
     };
   }, [conversations]);
 
-  const max = Math.max(1, ...week.map((d) => d.count));
-  const total = week.reduce((sum, d) => sum + d.count, 0);
-  const activeCount = agents.filter((a) => a.running && isAvailable(a.id)).length;
+  // The Google account counts once, like on the Connections tab.
+  const on = services.filter((x) => x.connected);
+  const linkedCount = (on.some((x) => googleServices.includes(x.id)) ? 1 : 0) + on.filter((x) => !googleServices.includes(x.id)).length +
+    (apps?.connected.filter((a) => !Object.values(appServices).includes(a.slug)).length ?? 0);
+  const max = Math.max(1, ...week.map((x) => x.count));
+  const total = week.reduce((sum, x) => sum + x.count, 0);
   const stats = [
-    { label: t.dashboard.tasksDone, value: loaded ? String(tasksDone) : '–' },
-    { label: t.dashboard.searches, value: loaded ? String(searches) : '–' },
-    { label: t.dashboard.activeAgents, value: String(activeCount) },
+    { label: d.tasksDone, value: loaded ? String(tasksDone) : '–', go: undefined },
+    { label: d.searches, value: loaded ? String(searches) : '–', go: undefined },
+    { label: d.connectedApps, value: String(linkedCount), go: onConnect },
   ];
 
+  // What the agent can do with what is connected now; trying one starts a chat with an example.
+  const named = (ids: string[]) => services.filter((x) => x.connected && ids.includes(x.id)).map((x) => x.name);
+  const mail = named(['gmail', 'naver']);
+  const calendar = named(['calendar']);
+  const appNames = (apps?.connected ?? []).map((a) => a.name);
+  const caps = [
+    { key: 'research', name: d.caps.research.name, note: usage ? d.searchesToday(usage.searches.used, usage.searches.limit) : t.agents.research.task, ready: true, prompt: d.caps.research.prompt },
+    { key: 'mail', name: d.caps.mail.name, note: mail.length ? d.on(mail.join(' · ')) : d.caps.mail.off, ready: mail.length > 0, prompt: d.caps.mail.prompt },
+    { key: 'schedule', name: d.caps.schedule.name, note: calendar.length ? d.on(calendar.join(' · ')) : d.caps.schedule.off, ready: calendar.length > 0, prompt: d.caps.schedule.prompt },
+    { key: 'browser', name: d.caps.browser.name, note: d.caps.browser.note, ready: true, prompt: d.caps.browser.prompt },
+    {
+      key: 'apps',
+      name: d.caps.apps.name,
+      note: appNames.length ? d.on(appNames.slice(0, 3).join(' · ')) : d.caps.apps.off,
+      ready: appNames.length > 0,
+      prompt: d.caps.apps.prompt(appNames[0] ?? ''),
+    },
+  ];
+  const tryIt = (prompt: string) => {
+    sendNew(prompt);
+    onOpen();
+  };
+
   return (
-    <TabScreen title={t.dashboard.title} caption={t.dashboard.greeting(profile.nickname)}>
-      <View style={styles.statRow}>
-        {stats.map((s) => (
-          <View key={s.label} style={[ui.box, styles.stat]}>
-            <Text style={styles.statValue}>{s.value}</Text>
-            <Text style={ui.small}>{s.label}</Text>
+    <TabScreen title={d.title} caption={d.greeting(profile.nickname)}>
+      <BriefingCard onOpen={onOpen} onConnect={onConnect} />
+
+      <Section>{d.can}</Section>
+      <Group>
+        {caps.map((c) => (
+          <View key={c.key} style={styles.cap}>
+            <View style={[styles.dot, c.ready ? styles.dotOn : styles.dotOff]} />
+            <View style={styles.capText}>
+              <Text style={ui.strong}>{c.name}</Text>
+              <Text style={ui.small} numberOfLines={2}>
+                {c.note}
+              </Text>
+            </View>
+            <Pill
+              role="button"
+              on={!c.ready}
+              label={c.ready ? d.tryIt : d.connect}
+              accessibilityLabel={`${c.ready ? d.tryIt : d.connect}: ${c.name}`}
+              onPress={() => (c.ready ? tryIt(c.prompt) : onConnect())}
+            />
           </View>
+        ))}
+      </Group>
+
+      <AutoResults onOpen={onOpen} />
+
+      <View style={styles.statRow}>
+        {stats.map((x) => (
+          <Pressable key={x.label} disabled={!x.go} onPress={x.go} accessibilityRole={x.go ? 'button' : undefined} style={[ui.box, styles.stat]}>
+            <Text style={styles.statValue}>{x.value}</Text>
+            <Text style={ui.small}>{x.label}</Text>
+          </Pressable>
         ))}
       </View>
 
       <View style={[ui.box, styles.card]}>
         <View style={styles.cardHead}>
-          <Text style={styles.cardTitle}>{t.dashboard.week}</Text>
-          <Text style={ui.small}>{t.dashboard.tasks(total)}</Text>
+          <Text style={styles.cardTitle}>{d.week}</Text>
+          <Text style={ui.small}>{d.tasks(total)}</Text>
         </View>
         <View style={styles.chart}>
           {week.map(({ count: tasks, weekday }, i) => {
-            const day = t.dashboard.days[weekday];
+            const day = d.days[weekday];
             const active = i === selected;
             return (
               <Pressable
                 key={i}
                 accessibilityRole="button"
-                accessibilityLabel={`${day}: ${t.dashboard.tasks(tasks)}`}
+                accessibilityLabel={`${day}: ${d.tasks(tasks)}`}
                 accessibilityState={{ selected: active }}
                 onPress={() => setSelected(i)}
                 onHoverIn={() => setSelected(i)}
@@ -114,60 +173,29 @@ export function Dashboard({ onOpen }: { onOpen: () => void }) {
         </View>
       </View>
 
-      <Automation onOpen={onOpen} />
-
-      <Section>{t.dashboard.agents}</Section>
-      <View style={styles.list}>
-        {agents.map((a) => {
-          const available = isAvailable(a.id);
-          const on = available && a.running;
-          let detail = t.agents[a.id].task;
-          if (available && !a.running) detail = a.id === 'research' ? t.dashboard.researchPaused : t.dashboard.paused;
-          else if (available && a.id !== 'research' && !google?.connected) detail = t.dashboard.needsGoogle;
-          else if (a.id === 'research' && usage) detail = t.dashboard.searchesToday(usage.searches.used, usage.searches.limit);
-          return (
-            <View key={a.id} style={[ui.box, styles.agent, !available && styles.agentSoon]}>
-              <View style={[styles.dot, on ? styles.dotOn : styles.dotOff]} />
-              <View style={styles.agentText}>
-                <Text style={ui.strong}>{t.agents[a.id].name}</Text>
-                <Text style={ui.small} numberOfLines={1}>
-                  {detail}
-                </Text>
-              </View>
-              {available ? (
-                <Pill
-                  on={a.running}
-                  label={a.running ? t.dashboard.running : t.dashboard.paused}
-                  accessibilityLabel={t.agents[a.id].name}
-                  onPress={() => toggleAgent(a.id)}
-                />
-              ) : (
-                <Text style={styles.soon}>{t.dashboard.soon}</Text>
-              )}
-            </View>
-          );
-        })}
-      </View>
-
-      <Section>{t.dashboard.recent}</Section>
+      <Section>{d.recent}</Section>
       {!loaded ? (
-        <Text style={ui.small}>{t.dashboard.loading}</Text>
+        <Text style={ui.small}>{d.loading}</Text>
       ) : recent.length === 0 ? (
-        <Text style={ui.small}>{t.dashboard.noActivity}</Text>
+        <Text style={ui.small}>{d.noActivity}</Text>
       ) : (
         <Group>
           {recent.map((a) => (
-            <View key={a.id} style={styles.activityRow}>
+            <Pressable
+              key={a.id}
+              accessibilityRole="button"
+              onPress={() => (open(a.conversation), onOpen())}
+              style={({ pressed }) => [styles.activityRow, pressed && ui.pressed]}
+            >
               <Text style={styles.time}>{startOfDay(a.at) === startOfDay(Date.now()) ? clock(a.at) : timeAgo(a.at, t)}</Text>
               <View style={styles.activityText}>
                 <Text style={ui.body} numberOfLines={1}>
                   {a.title}
                 </Text>
-                <Text style={ui.small}>
-                  {a.sources?.length ? t.dashboard.searched(a.sources.length) : t.dashboard.answered}
-                </Text>
+                <Text style={ui.small}>{a.sources?.length ? d.searched(a.sources.length) : d.answered}</Text>
               </View>
-            </View>
+              <Text style={ui.small}>›</Text>
+            </Pressable>
           ))}
         </Group>
       )}
@@ -181,7 +209,7 @@ const styles = StyleSheet.create({
   statRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 24,
+    marginTop: 28,
   },
   stat: {
     flex: 1,
@@ -244,23 +272,10 @@ const styles = StyleSheet.create({
     color: colors.black,
     ...weight('medium'),
   },
-  list: {
-    gap: 10,
-  },
-  agent: {
-    height: 64,
+  cap: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 16,
-    paddingRight: 12,
-  },
-  agentSoon: {
-    borderColor: divider,
-  },
-  soon: {
-    ...font(12, 'regular', 14),
-    color: colors.caption,
-    paddingHorizontal: 4,
+    paddingVertical: 13,
   },
   dot: {
     width: 10,
@@ -275,7 +290,7 @@ const styles = StyleSheet.create({
   dotOff: {
     backgroundColor: colors.white,
   },
-  agentText: {
+  capText: {
     flex: 1,
     marginLeft: 12,
     marginRight: 10,
@@ -283,6 +298,7 @@ const styles = StyleSheet.create({
   },
   activityRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingVertical: 14,
     gap: 14,
   },

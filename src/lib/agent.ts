@@ -421,7 +421,7 @@ export async function deleteSession(site: string): Promise<boolean> {
 
 // ---- Briefings and drafts the agent makes on its own ----
 
-export type AutomationSettings = { briefing: boolean; drafts: boolean; lang: 'en' | 'ko'; timeZone: string; unlimited: boolean };
+export type AutomationSettings = { briefing: boolean; drafts: boolean; lang: 'en' | 'ko'; timeZone: string; hour?: number; unlimited: boolean };
 export type AutomationItem = {
   id: string;
   kind: 'briefing' | 'drafts';
@@ -445,7 +445,7 @@ export async function fetchAutomation(): Promise<AutomationState | null> {
   }
 }
 
-export async function saveAutomation(change: Partial<Pick<AutomationSettings, 'briefing' | 'drafts' | 'lang' | 'timeZone'>>) {
+export async function saveAutomation(change: Partial<Pick<AutomationSettings, 'briefing' | 'drafts' | 'lang' | 'timeZone' | 'hour'>>) {
   try {
     const { ok, data } = await post<{ settings: AutomationSettings }>('/automation/settings', change);
     return ok ? data.settings : null;

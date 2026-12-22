@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from '@/lib/auth';
+import { AutomationProvider } from '@/lib/automation';
 import { ChatProvider } from '@/lib/chat';
 import { LocaleProvider } from '@/lib/i18n';
 import { ProfileProvider } from '@/lib/profile';
@@ -43,8 +44,10 @@ export default function RootLayout() {
           <ProfileProvider>
             <WorkspaceProvider>
               <ChatProvider>
-                <StatusBar style="dark" />
-                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                <AutomationProvider>
+                  <StatusBar style="dark" />
+                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                </AutomationProvider>
               </ChatProvider>
             </WorkspaceProvider>
           </ProfileProvider>

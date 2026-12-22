@@ -1581,6 +1581,7 @@ export default {
         const next: auto.Settings = {
           briefing: typeof body.briefing === 'boolean' ? body.briefing : old.briefing,
           drafts: typeof body.drafts === 'boolean' ? body.drafts : old.drafts,
+          hour: Number.isInteger(body.hour) && (body.hour as number) >= 0 && (body.hour as number) <= 23 ? (body.hour as number) : old.hour,
           lang,
           timeZone,
           unlimited: who.unlimited,

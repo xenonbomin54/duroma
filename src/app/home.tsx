@@ -14,6 +14,7 @@ import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
 import { Profile } from '@/components/Profile';
 import { useAuth } from '@/lib/auth';
+import { useAutomation } from '@/lib/automation';
 import { useChat } from '@/lib/chat';
 import { ChatImage, MAX_ATTACH, pickImages } from '@/lib/images';
 import { useT } from '@/lib/i18n';
@@ -98,6 +99,8 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
   const { send, thinking } = useChat();
+  // Unread briefings and drafts: a dot on the dashboard tab.
+  const { unread } = useAutomation();
   const { ready, session, demo } = useAuth();
 
   // Pictures picked for the next message, shown above the composer until it is sent.
@@ -139,13 +142,13 @@ export default function Home() {
   };
   return (
     <View style={[styles.screen, wide && styles.wideScreen]}>
-      {wide && <Sidebar tabs={tabs} tab={tab} onTab={goTab} />}
+      {wide && <Sidebar tabs={tabs} tab={tab} onTab={goTab} badge={unread > 0 ? 'dashboard' : null} />}
       <View style={styles.main}>
       <View style={[styles.column, wide && { maxWidth: tab === 'home' ? 800 : 960 }]}>
         <ChromeInsets.Provider value={chrome}>
           <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX: slide }] }]} {...(wide ? {} : swipe.panHandlers)}>
             {tab === 'home' && <Chat />}
-            {tab === 'dashboard' && <Dashboard onOpen={() => setTab('home')} />}
+            {tab === 'dashboard' && <Dashboard onOpen={() => setTab('home')} onConnect={() => setTab('connect')} />}
             {tab === 'history' && <History onOpen={() => setTab('home')} />}
             {tab === 'connect' && <Connections />}
             {tab === 'profile' && <Profile />}
@@ -266,6 +269,7 @@ export default function Home() {
               hitSlop={12}
             >
               <Image source={tab === item.key ? item.active : item.inactive} style={styles.tabIcon} />
+              {item.key === 'dashboard' && unread > 0 && tab !== 'dashboard' ? <View style={styles.badge} /> : null}
             </Pressable>
           ))}
         </View>
@@ -423,5 +427,16 @@ const styles = StyleSheet.create({
   tabIcon: {
     width: 30,
     height: 30,
+  },
+  badge: {
+    position: 'absolute',
+    top: -1,
+    right: -3,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.black,
+    borderWidth: 1.5,
+    borderColor: colors.white,
   },
 });
