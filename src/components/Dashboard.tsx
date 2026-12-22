@@ -105,30 +105,6 @@ export function Dashboard({ onOpen, onConnect }: { onOpen: () => void; onConnect
     <TabScreen title={d.title} caption={d.greeting(profile.nickname)}>
       <BriefingCard onOpen={onOpen} onConnect={onConnect} />
 
-      <Section>{d.can}</Section>
-      <Group>
-        {caps.map((c) => (
-          <View key={c.key} style={styles.cap}>
-            <View style={[styles.dot, c.ready ? styles.dotOn : styles.dotOff]} />
-            <View style={styles.capText}>
-              <Text style={ui.strong}>{c.name}</Text>
-              <Text style={ui.small} numberOfLines={2}>
-                {c.note}
-              </Text>
-            </View>
-            <Pill
-              role="button"
-              on={!c.ready}
-              label={c.ready ? d.tryIt : d.connect}
-              accessibilityLabel={`${c.ready ? d.tryIt : d.connect}: ${c.name}`}
-              onPress={() => (c.ready ? tryIt(c.prompt) : onConnect())}
-            />
-          </View>
-        ))}
-      </Group>
-
-      <AutoResults onOpen={onOpen} />
-
       <View style={styles.statRow}>
         {stats.map((x) => (
           <Pressable key={x.label} disabled={!x.go} onPress={x.go} accessibilityRole={x.go ? 'button' : undefined} style={[ui.box, styles.stat]}>
@@ -172,6 +148,30 @@ export function Dashboard({ onOpen, onConnect }: { onOpen: () => void; onConnect
           })}
         </View>
       </View>
+
+      <Section>{d.can}</Section>
+      <Group>
+        {caps.map((c) => (
+          <View key={c.key} style={styles.cap}>
+            <View style={[styles.dot, c.ready ? styles.dotOn : styles.dotOff]} />
+            <View style={styles.capText}>
+              <Text style={ui.strong}>{c.name}</Text>
+              <Text style={ui.small} numberOfLines={2}>
+                {c.note}
+              </Text>
+            </View>
+            <Pill
+              role="button"
+              on={!c.ready}
+              label={c.ready ? d.tryIt : d.connect}
+              accessibilityLabel={`${c.ready ? d.tryIt : d.connect}: ${c.name}`}
+              onPress={() => (c.ready ? tryIt(c.prompt) : onConnect())}
+            />
+          </View>
+        ))}
+      </Group>
+
+      <AutoResults onOpen={onOpen} />
 
       <Section>{d.recent}</Section>
       {!loaded ? (
