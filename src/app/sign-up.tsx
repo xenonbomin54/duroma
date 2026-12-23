@@ -1,13 +1,14 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { Field } from '@/components/Field';
 import { BackButton, BlackButton, Logo, Notice, ScreenTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
+import { SITE_URL } from '@/lib/site';
 import { AuthFailure, useAuth } from '@/lib/auth';
 import { colors, font } from '@/theme/type';
 
@@ -100,9 +101,13 @@ export default function SignUp() {
         <View style={styles.agreements}>
           <Checkbox checked={terms} onToggle={() => setTerms((v) => !v)}>
             {t.auth.termsBefore}
-            <Text style={styles.strong}>{t.auth.terms}</Text>
+            <Text style={styles.strong} accessibilityRole="link" onPress={() => Linking.openURL(`${SITE_URL}/terms`)}>
+              {t.auth.terms}
+            </Text>
             {t.auth.termsMiddle}
-            <Text style={styles.strong}>{t.auth.privacy}</Text>
+            <Text style={styles.strong} accessibilityRole="link" onPress={() => Linking.openURL(`${SITE_URL}/privacy`)}>
+              {t.auth.privacy}
+            </Text>
             {t.auth.termsAfter}
           </Checkbox>
           <Checkbox checked={marketing} onToggle={() => setMarketing((v) => !v)}>

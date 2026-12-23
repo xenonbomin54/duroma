@@ -41,7 +41,8 @@ export type AgentSource = { title: string; url: string };
 export type ConnectRequest = { service: string; reason: string; name?: string; logo?: string | null };
 // Today's use of a daily allowance; `limit` null means no limit.
 export type Quota = { used: number; limit: number | null };
-export type Usage = { searches: Quota; messages?: Quota };
+// plan: the account's plan; browser: today's website tasks; connections: how many apps it may connect (null: no limit).
+export type Usage = { searches: Quota; messages?: Quota; browser?: Quota; plan?: 'free' | 'plus' | 'pro'; connections?: number | null };
 
 // Something the agent prepared that only happens after the user approves it in the app.
 export type SendEmail = { id: string; kind: 'send_email'; to: string[]; cc: string[]; subject: string; body: string };
@@ -191,9 +192,11 @@ function parseQuota(v: unknown): Quota | undefined {
 }
 
 function parseUsage(v: unknown): Usage | undefined {
-  const u = v as { searches?: unknown; messages?: unknown } | undefined;
+  const u = v as { searches?: unknown; messages?: unknown; browser?: unknown; plan?: unknown; connections?: unknown } | undefined;
   const searches = parseQuota(u?.searches);
-  return searches ? { searches, messages: parseQuota(u?.messages) } : undefined;
+  if (!searches) return undefined;
+  const connections = typeof u?.connections === 'number' || u?.connections === null ? u.connections : undefined;
+  return { searches, messages: parseQuota(u?.messages), browser: parseQuota(u?.browser), plan: u?.plan === 'pro' || u?.plan === 'plus' ? u.plan : 'free', connections };
 }
 
 // Today's web searches for the signed-in user (or this device's IP in demo mode).

@@ -1,0 +1,13 @@
+// The public site (what duroma is, plans, terms, privacy policy): static files in public/.
+// Deploy: cd site && npx wrangler deploy. The app is the Worker in the repository root.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "home",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "public",
+    // /pricing serves pricing.html.
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

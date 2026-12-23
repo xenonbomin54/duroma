@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
 import { Group, Pill, Section, TabScreen, ui } from '@/components/kit';
 import { BlackButton } from '@/components/parts';
@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/auth';
 import { pickProfilePhoto } from '@/lib/images';
 import { languageNames, useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
+import { SITE_URL } from '@/lib/site';
 import { useWorkspace } from '@/lib/workspace';
 import { colors, font } from '@/theme/type';
 
@@ -22,6 +23,7 @@ export function Profile() {
   const [notifications, setNotifications] = useState(true);
   const [memory, setMemory] = useState(true);
   const { usage, refreshUsage } = useWorkspace();
+  const plan = usage?.plan ?? 'free';
   useEffect(() => {
     refreshUsage();
   }, [refreshUsage]);
@@ -87,15 +89,38 @@ export function Profile() {
       <Section>{t.plan.title}</Section>
       <View style={[ui.box, styles.plan]}>
         <View style={styles.planHead}>
-          <Text style={ui.strong}>{t.plan.free}</Text>
+          <Text style={ui.strong}>{t.plan.names[plan]}</Text>
           <Text style={ui.small}>{t.plan.resets(resetAt)}</Text>
         </View>
-        <Meter label={t.plan.searches} quota={usage?.searches} fullNote={t.plan.searchesFull} />
         <Meter label={t.plan.messages} quota={usage?.messages} fullNote={t.plan.messagesFull} />
+        <Meter label={t.plan.searches} quota={usage?.searches} fullNote={t.plan.searchesFull} />
+        <Meter label={t.plan.browser} quota={usage?.browser} fullNote={t.plan.browserFull} />
         <View style={styles.planRow}>
-          <Text style={ui.body}>{t.plan.agents}</Text>
-          <Text style={styles.value}>{t.plan.agentsLimit}</Text>
+          <Text style={ui.body}>{t.plan.connections}</Text>
+          <Text style={styles.value}>{usage?.connections === undefined ? '–' : t.plan.connectionsLimit(usage.connections)}</Text>
         </View>
+      </View>
+
+      {/* Free and Pro side by side; Pro can't be bought in the app yet. */}
+      <View style={[ui.box, styles.compare]}>
+        <View style={styles.compareRow}>
+          <Text style={[ui.small, styles.compareName]}>{t.plan.perDay}</Text>
+          <Text style={[ui.strong, styles.compareCell]}>{t.plan.freeShort}</Text>
+          <Text style={[ui.strong, styles.compareCell]}>Plus</Text>
+          <Text style={[ui.strong, styles.compareCell]}>Pro</Text>
+        </View>
+        {t.plan.rows.map((r) => (
+          <View key={r.name} style={styles.compareRow}>
+            <Text style={[ui.small, styles.compareName]}>{r.name}</Text>
+            <Text style={[ui.small, styles.compareCell, plan === 'free' && styles.proCell]}>{r.free}</Text>
+            <Text style={[ui.small, styles.compareCell, plan === 'plus' && styles.proCell]}>{r.plus}</Text>
+            <Text style={[ui.small, styles.compareCell, plan === 'pro' && styles.proCell]}>{r.pro}</Text>
+          </View>
+        ))}
+        <Text style={ui.small}>{plan === 'free' ? t.plan.paidSoon : t.plan.paidActive(t.plan.names[plan])}</Text>
+        <Pressable accessibilityRole="link" onPress={() => Linking.openURL(`${SITE_URL}/pricing`)} hitSlop={8}>
+          <Text style={styles.link}>{t.plan.more}</Text>
+        </Pressable>
       </View>
 
       <Section>{t.profile.preferences}</Section>
@@ -198,6 +223,32 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 4,
     backgroundColor: colors.black,
+  },
+  compare: {
+    marginTop: 12,
+    padding: 16,
+    gap: 10,
+  },
+  compareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compareName: {
+    flex: 1.4,
+  },
+  compareCell: {
+    flex: 1,
+    textAlign: 'right',
+  },
+  proCell: {
+    color: colors.black,
+    fontWeight: '700',
+  },
+  link: {
+    ...font(13, 'regular', 17),
+    color: colors.black,
+    textDecorationLine: 'underline',
   },
   fillFull: {
     backgroundColor: colors.error,

@@ -30,6 +30,16 @@
     "FREE_CONNECTION_LIMIT": "5",
     // Free plan: new emails a day that get a reply draft (checked hourly; paid: every 10 minutes, no cap).
     "FREE_DRAFTS_PER_DAY": "3",
+    // Paid plans (Supabase app_metadata "plan": "plus" or "pro"): their daily limits and connections.
+    // Pro is meant to feel unlimited; its caps only stop runaway use.
+    "PLUS_DAILY_MESSAGE_LIMIT": "300",
+    "PLUS_DAILY_SEARCH_LIMIT": "100",
+    "PLUS_DAILY_BROWSER_LIMIT": "20",
+    "PLUS_CONNECTION_LIMIT": "20",
+    "PRO_DAILY_MESSAGE_LIMIT": "1000",
+    "PRO_DAILY_SEARCH_LIMIT": "500",
+    "PRO_DAILY_BROWSER_LIMIT": "100",
+    "PRO_CONNECTION_LIMIT": "50",
     // Supabase project the app signs in with (public URL and publishable key, same as the app's).
     // When set, /chat requires a signed-in user and limits count per account instead of per IP.
     // Leave empty to accept anonymous calls (demo mode).

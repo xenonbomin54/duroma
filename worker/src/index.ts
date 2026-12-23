@@ -431,11 +431,14 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
 // Who is calling: the Supabase user when accounts are on, otherwise the IP.
 // Returns null when accounts are on and the token is missing or invalid.
 // `unlimited`: a confirmed address listed in the UNLIMITED_EMAILS secret; it has no daily search or message limit.
-type Caller = { caller: string; unlimited: boolean };
+// `plan`: 'plus' or 'pro' when the account's app_metadata says so (set by the operator in Supabase, never
+// by the app: users can't change app_metadata), with an optional `plan_until` date after which it is free again.
+type Plan = 'free' | 'plus' | 'pro';
+type Caller = { caller: string; unlimited: boolean; plan: Plan };
 async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | null> {
   // Typed as the literal in wrangler.jsonc; it is set per deployment.
   const base = (env.SUPABASE_URL as string).replace(/\/+$/, '');
-  if (!base) return { caller: `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`, unlimited: false };
+  if (!base) return { caller: `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`, unlimited: false, plan: 'free' };
   const auth = request.headers.get('Authorization') ?? '';
   if (!/^Bearer \S+$/.test(auth)) return null;
   // Ask Supabase Auth: works with both the new signing keys and legacy JWT secrets,
@@ -446,11 +449,19 @@ async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | nu
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
-    const user = (await res.json()) as { id?: string; email?: string; email_confirmed_at?: string | null };
+    const user = (await res.json()) as {
+      id?: string;
+      email?: string;
+      email_confirmed_at?: string | null;
+      app_metadata?: { plan?: unknown; plan_until?: unknown };
+    };
     if (!user.id) return null;
     const list = (env.UNLIMITED_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     const unlimited = !!user.email && !!user.email_confirmed_at && list.includes(user.email.toLowerCase());
-    return { caller: `user:${user.id}`, unlimited };
+    const until = typeof user.app_metadata?.plan_until === 'string' ? Date.parse(user.app_metadata.plan_until) : NaN;
+    const named = user.app_metadata?.plan;
+    const paid = (named === 'plus' || named === 'pro') && (Number.isNaN(until) || until > Date.now());
+    return { caller: `user:${user.id}`, unlimited, plan: paid ? named : 'free' };
   } catch (e) {
     console.error('supabase auth check failed', e);
     return null;
@@ -458,7 +469,17 @@ async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | nu
 }
 
 // Connections the account may have (null: no limit). The Google account counts as one, each other app as one.
-const connectionLimit = (who: Caller, env: Cloudflare.Env) => (who.unlimited ? null : Number(env.FREE_CONNECTION_LIMIT) || 5);
+const connectionLimit = (who: Caller, env: Cloudflare.Env) =>
+  who.unlimited
+    ? null
+    : who.plan === 'pro'
+      ? Number(env.PRO_CONNECTION_LIMIT) || 50
+      : who.plan === 'plus'
+        ? Number(env.PLUS_CONNECTION_LIMIT) || 20
+        : Number(env.FREE_CONNECTION_LIMIT) || 5;
+
+// Paid plans (and the unlimited accounts) get drafts for every new email and any number of runs now.
+const automationPlus = (who: Caller) => who.unlimited || who.plan !== 'free';
 
 // Naver Mail connected by signing in to Naver in the agent's browser: its naver.com session is kept.
 async function hasNaverSession(env: Cloudflare.Env, uid: string) {
@@ -822,12 +843,25 @@ async function readCount(kind: 'search' | 'messages' | 'browser', who: Caller, l
   const used = Number((await env.SEARCH_USAGE.get(key)) ?? 0) || 0;
   return { key, used, limit };
 }
-const readQuota = (who: Caller, env: Cloudflare.Env) =>
-  readCount('search', who, who.unlimited ? Infinity : Number(env.DAILY_SEARCH_LIMIT) || 0, env);
-const readMessages = (who: Caller, env: Cloudflare.Env) =>
-  readCount('messages', who, who.unlimited ? Infinity : Number(env.DAILY_MESSAGE_LIMIT) || 0, env);
-const readBrowser = (who: Caller, env: Cloudflare.Env) =>
-  readCount('browser', who, who.unlimited ? Infinity : Number(env.DAILY_BROWSER_LIMIT) || 0, env);
+// The day's allowance for the caller's plan: the free limit, the Pro limit, or none.
+const PLUS_DEFAULTS = { search: 100, messages: 300, browser: 20 };
+const PRO_DEFAULTS = { search: 500, messages: 1000, browser: 100 };
+function dailyLimit(kind: 'search' | 'messages' | 'browser', who: Caller, env: Cloudflare.Env) {
+  if (who.unlimited) return Infinity;
+  if (who.plan === 'pro') {
+    const pro = { search: env.PRO_DAILY_SEARCH_LIMIT, messages: env.PRO_DAILY_MESSAGE_LIMIT, browser: env.PRO_DAILY_BROWSER_LIMIT }[kind];
+    return Number(pro) || PRO_DEFAULTS[kind];
+  }
+  if (who.plan === 'plus') {
+    const plus = { search: env.PLUS_DAILY_SEARCH_LIMIT, messages: env.PLUS_DAILY_MESSAGE_LIMIT, browser: env.PLUS_DAILY_BROWSER_LIMIT }[kind];
+    return Number(plus) || PLUS_DEFAULTS[kind];
+  }
+  const free = { search: env.DAILY_SEARCH_LIMIT, messages: env.DAILY_MESSAGE_LIMIT, browser: env.DAILY_BROWSER_LIMIT }[kind];
+  return Number(free) || 0;
+}
+const readQuota = (who: Caller, env: Cloudflare.Env) => readCount('search', who, dailyLimit('search', who, env), env);
+const readMessages = (who: Caller, env: Cloudflare.Env) => readCount('messages', who, dailyLimit('messages', who, env), env);
+const readBrowser = (who: Caller, env: Cloudflare.Env) => readCount('browser', who, dailyLimit('browser', who, env), env);
 
 async function addCount(quota: SearchQuota, count: number, env: Cloudflare.Env) {
   if (count > 0) await env.SEARCH_USAGE.put(quota.key, String(quota.used + count), { expirationTtl: 2 * 24 * 60 * 60 });
@@ -1485,8 +1519,12 @@ export default {
       if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, cors);
       const who = await whoIs(request, env);
       if (!who) return json({ error: 'unauthorized' }, 401, cors);
-      const [quota, sent] = await Promise.all([readQuota(who, env), readMessages(who, env)]);
-      return json({ searches: shown(quota), messages: shown(sent) }, 200, cors);
+      const [quota, sent, browsed] = await Promise.all([readQuota(who, env), readMessages(who, env), readBrowser(who, env)]);
+      return json(
+        { plan: who.unlimited ? 'pro' : who.plan, searches: shown(quota), messages: shown(sent), browser: shown(browsed), connections: connectionLimit(who, env) },
+        200,
+        cors,
+      );
     }
 
     // Service connections (Google for now). They need an account: tokens are stored per user.
@@ -1585,9 +1623,11 @@ export default {
       if (!who || !auid) return json({ error: 'unauthorized' }, 401, cors);
       const box = auto.automationFor(env, auid);
       const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-      const plan = { unlimited: who.unlimited, freeDraftsPerDay: freeDraftsPerDay(env) };
+      const plan = { unlimited: automationPlus(who), freeDraftsPerDay: freeDraftsPerDay(env) };
       if (pathname === '/automation') {
-        const [settings, items] = await Promise.all([box.settings(), box.items()]);
+        let [settings, items] = await Promise.all([box.settings(), box.items()]);
+        // A plan changed in Supabase reaches the hourly runs the next time the app opens.
+        if (settings.unlimited !== automationPlus(who)) settings = await box.save(auid, { ...settings, unlimited: automationPlus(who) });
         return json({ settings, items, plan }, 200, cors);
       }
       if (pathname === '/automation/settings') {
@@ -1606,7 +1646,7 @@ export default {
           hour: Number.isInteger(body.hour) && (body.hour as number) >= 0 && (body.hour as number) <= 23 ? (body.hour as number) : old.hour,
           lang,
           timeZone,
-          unlimited: who.unlimited,
+          unlimited: automationPlus(who),
         };
         return json({ settings: await box.save(auid, next), plan }, 200, cors);
       }
@@ -1616,7 +1656,7 @@ export default {
         if (!env.NVIDIA_API_KEY) return json({ error: 'not_configured' }, 500, cors);
         // Keep the plan in step with the account (it may have changed since the settings were saved).
         const old = await box.settings();
-        if (old.unlimited !== who.unlimited) await box.save(auid, { ...old, unlimited: who.unlimited });
+        if (old.unlimited !== automationPlus(who)) await box.save(auid, { ...old, unlimited: automationPlus(who) });
         const result = await box.runNow(auid, kind);
         return json({ result, items: await box.items() }, result === 'limit' ? 429 : 200, cors);
       }
