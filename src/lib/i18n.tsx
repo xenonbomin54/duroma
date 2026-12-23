@@ -184,6 +184,7 @@ const en = {
     connectAction: 'Connect',
     connectDone: 'Connected',
     connectedNote: (service: string) => `${service} connected`,
+    connectFailed: (service: string) => `Couldn’t open the ${service} connect page. Try again in a moment.`,
     secure: {
       loginTitle: (site: string) => `Sign in to ${site}`,
       cardTitle: (site: string) => `Payment details for ${site}`,
@@ -409,6 +410,7 @@ const en = {
       connected: (app: string) => `${app} is connected.`,
       cancelled: (app: string) => `Connecting ${app} was cancelled.`,
       error: (app: string) => `${app} couldn’t be connected. Please try again.`,
+      unsupported: (app: string) => `${app} can’t be connected in duroma yet.`,
     },
     result: {
       connected: 'Google is connected. Your agents can now use the services you allowed.',
@@ -641,6 +643,7 @@ const ko: Strings = {
     connectAction: '연결하기',
     connectDone: '연결됨',
     connectedNote: (service: string) => `${service} 연결됨`,
+    connectFailed: (service: string) => `${service} 연결 페이지를 열지 못했어요. 잠시 후 다시 눌러 주세요.`,
     secure: {
       loginTitle: (site: string) => `${site} 로그인`,
       cardTitle: (site: string) => `${site} 결제 정보`,
@@ -866,6 +869,7 @@ const ko: Strings = {
       connected: (app: string) => `${app}이(가) 연결됐어요.`,
       cancelled: (app: string) => `${app} 연결을 취소했어요.`,
       error: (app: string) => `${app}을(를) 연결하지 못했어요. 다시 시도해 주세요.`,
+      unsupported: (app: string) => `${app}은(는) 아직 duroma에서 연결할 수 없어요.`,
     },
     result: {
       connected: 'Google이 연결됐어요. 허용한 서비스를 이제 에이전트가 쓸 수 있어요.',

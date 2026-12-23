@@ -76,7 +76,8 @@ async function withSession<T>(env: Cloudflare.Env, uid: string, call: (id: strin
 
 // ---- Catalog and connections (for the Connections tab) ----
 
-export type Toolkit = { slug: string; name: string; logo: string | null; description: string };
+// `oneTap`: Composio holds the sign-in app for it (or it needs none), so the user can connect it.
+export type Toolkit = { slug: string; name: string; logo: string | null; description: string; oneTap: boolean };
 type ToolkitItem = {
   slug: string;
   name: string;
@@ -90,7 +91,10 @@ const toToolkit = (t: ToolkitItem): Toolkit => ({
   name: t.name,
   logo: t.meta?.logo && /^https:\/\//.test(t.meta.logo) ? t.meta.logo : null,
   description: (t.meta?.description ?? '').slice(0, 160),
+  oneTap: oneTap(t),
 });
+
+const oneTap = (t: ToolkitItem) => !!t.no_auth || (t.composio_managed_auth_schemes ?? []).length > 0;
 
 // Toolkits a user can connect with one tap: Composio holds the OAuth app (or none is needed).
 export async function catalog(env: Cloudflare.Env, search: string, cursor: string | null) {
@@ -99,7 +103,7 @@ export async function catalog(env: Cloudflare.Env, search: string, cursor: strin
   if (cursor) q.set('cursor', cursor.slice(0, 200));
   const data = await api<{ items: ToolkitItem[]; next_cursor: string | null }>(env, `/toolkits?${q}`);
   const items = data.items
-    .filter((t) => !isNative(t.slug) && (t.no_auth || (t.composio_managed_auth_schemes ?? []).length > 0))
+    .filter((t) => !isNative(t.slug) && oneTap(t))
     .map(toToolkit);
   return { items, next: data.next_cursor ?? null };
 }

@@ -1092,6 +1092,7 @@ async function runAgent(
         if (!connect.some((c) => c.service === `app:${slug}`)) {
           const [info] = await apps.toolkitInfo(env, [slug]);
           if (!info) return 'Unknown app. Check the toolkit slug with apps_search.';
+          if (!info.oneTap) return `${info.name} can't be connected in duroma yet. Tell the user so in one short sentence; do not show a connect button or offer to connect it.`;
           connect.push({ service: `app:${slug}`, reason: String(args.reason ?? '').slice(0, 200), name: info.name, logo: info.logo });
         }
         return 'The app now shows the user a button to connect this app. Do not name the button; continue your answer.';
@@ -1585,7 +1586,9 @@ export default {
         const callback = `${url.origin}/oauth/apps/callback?state=${encodeURIComponent(state)}`;
         return json({ url: await apps.link(env, uid, body.toolkit, callback) }, 200, cors);
       } catch (e) {
-        console.error('apps route failed', pathname, e);
+        // The app has no sign-in that Composio holds (e.g. Spotify): it can't be connected here.
+        if (e instanceof apps.ComposioError && e.detail.includes('NoManagedAuth')) return json({ error: 'not_supported' }, 400, cors);
+                console.error('apps route failed', pathname, e);
         return json({ error: 'apps_failed' }, 502, cors);
       }
     }

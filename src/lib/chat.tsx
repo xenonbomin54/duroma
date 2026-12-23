@@ -476,6 +476,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const result = await (slug ? connectApp(slug) : connect(service)).catch(() => 'error' as const);
     if (result === null) return;
     clearResume();
+    if (result === 'error' || result === 'unsupported') {
+      const text = result === 'unsupported' ? t.connections.appResult.unsupported(name) : t.chat.connectFailed(name);
+      append(conversation, { id: nextId(), from: 'agent', text, failed: true, at: Date.now() });
+    }
     if (result === 'connected') resumeAfter(conversation, name);
     // Shown in the chat as a notice (not sent to the agent): the free plan's connections are all in use.
     if (result === 'limit') {

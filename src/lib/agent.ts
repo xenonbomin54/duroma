@@ -94,6 +94,13 @@ async function authHeaders(): Promise<Record<string, string>> {
 }
 
 // The free plan's connections are all in use; the user has to disconnect one first.
+// The app has no sign-in duroma can use (Composio doesn't hold one for it, e.g. Spotify).
+export class UnsupportedAppError extends Error {
+  constructor() {
+    super('not_supported');
+  }
+}
+
 export class ConnectionLimitError extends Error {
   constructor(public limit: number) {
     super('connection_limit');
@@ -127,6 +134,7 @@ export async function fetchConnections(): Promise<{ google: GoogleStatus; naver:
 export async function googleConnectUrl(returnTo: string): Promise<string> {
   const { ok, data } = await post<{ url?: string; limit?: number }>('/oauth/google/start', { returnTo });
   if (data.error === 'connection_limit') throw new ConnectionLimitError(data.limit ?? 0);
+  if (data.error === 'not_supported') throw new UnsupportedAppError();
   if (!ok || !data.url) throw new AgentError('failed');
   return data.url;
 }
