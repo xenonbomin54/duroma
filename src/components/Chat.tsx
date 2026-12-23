@@ -147,6 +147,10 @@ export function Chat() {
                     <NaverConnect
                       key={c.service}
                       onCancel={() => setNaverForm(null)}
+                      onLogin={() => {
+                        setNaverForm(null);
+                        send(t.connections.naver.loginPrompt);
+                      }}
                       onDone={() => {
                         setNaverForm(null);
                         connectedFor(service.name);

@@ -84,7 +84,8 @@ export type AgentReply = {
 // `services`: app service ids the granted Google permissions cover (gmail, calendar, drive, contacts).
 export type GoogleStatus = { available: boolean; connected: boolean; email: string | null; services?: string[] };
 // Naver Mail through IMAP: `email` is the connected address.
-export type NaverStatus = { available: boolean; connected: boolean; email: string | null };
+// imap / login: which ways in the agent server offers; mode: how it is connected now.
+export type NaverStatus = { available: boolean; connected: boolean; email: string | null; imap?: boolean; login?: boolean; mode?: 'imap' | 'login' | null };
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await accessToken();

@@ -8,6 +8,7 @@ import { NaverConnect } from '@/components/NaverConnect';
 import { SavedLogins } from '@/components/SavedLogins';
 import { AppToolkit, fetchAppCatalog } from '@/lib/agent';
 import { asAppResult } from '@/lib/apps';
+import { useChat } from '@/lib/chat';
 import { asGoogleResult } from '@/lib/google';
 import { useT } from '@/lib/i18n';
 import { appServices, googleServices, Service, useWorkspace } from '@/lib/workspace';
@@ -15,7 +16,8 @@ import { colors, font } from '@/theme/type';
 
 type Notice = { text: string; error: boolean } | null;
 
-export function Connections() {
+export function Connections({ onOpen }: { onOpen: () => void }) {
+  const { sendNew } = useChat();
   const { t } = useT();
   const { services, google, naver, apps, connectionCount, connectionLimit, connect, disconnect, connectApp, disconnectApp, refreshConnections } =
     useWorkspace();
@@ -137,8 +139,8 @@ export function Connections() {
           <Text style={ui.small} numberOfLines={1}>
             {isGoogle(s) && s.connected && google?.email
               ? google.email
-              : s.id === 'naver' && s.connected && naver?.email
-                ? naver.email
+              : s.id === 'naver' && s.connected && (naver?.email || naver?.mode === 'login')
+                ? (naver.email ?? t.connections.naver.loginConnected)
                 : t.connections.details[s.id]}
           </Text>
         </View>
@@ -153,6 +155,11 @@ export function Connections() {
       {s.id === 'naver' && naverForm && !s.connected ? (
         <NaverConnect
           onCancel={() => setNaverForm(false)}
+          onLogin={() => {
+            setNaverForm(false);
+            sendNew(t.connections.naver.loginPrompt);
+            onOpen();
+          }}
           onDone={(email) => {
             setNaverForm(false);
             setNotice({ text: t.connections.naver.done(email), error: false });

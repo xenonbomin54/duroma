@@ -183,7 +183,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const disconnect = async (id: string) => {
     if (id === 'naver' && naver?.available) {
       await disconnectNaverMail();
-      setNaver((n) => (n ? { ...n, connected: false, email: null } : n));
+      setNaver((n) => (n ? { ...n, connected: false, email: null, mode: null } : n));
       return;
     }
     const slug = appServices[id as Service['id']];

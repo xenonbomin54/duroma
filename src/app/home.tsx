@@ -150,7 +150,7 @@ export default function Home() {
             {tab === 'home' && <Chat />}
             {tab === 'dashboard' && <Dashboard onOpen={() => setTab('home')} onConnect={() => setTab('connect')} />}
             {tab === 'history' && <History onOpen={() => setTab('home')} />}
-            {tab === 'connect' && <Connections />}
+            {tab === 'connect' && <Connections onOpen={() => setTab('home')} />}
             {tab === 'profile' && <Profile />}
           </Animated.View>
         </ChromeInsets.Provider>
