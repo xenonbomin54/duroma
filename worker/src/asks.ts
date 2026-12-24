@@ -28,6 +28,19 @@ export class AskBox extends DurableObject {
     finish(answer);
     return true;
   }
+
+  // The easter egg's free Pro week (gift.ts), once per account: when it ends, or null if never taken.
+  // Kept here because this object is the account's own and always up to date (KV can lag a minute).
+  async giftUntil(): Promise<number | null> {
+    return (await this.ctx.storage.get<number>('proGiftUntil')) ?? null;
+  }
+  async takeGift(ms: number): Promise<{ until: number; fresh: boolean }> {
+    const taken = await this.giftUntil();
+    if (taken !== null) return { until: taken, fresh: false };
+    const until = Date.now() + ms;
+    await this.ctx.storage.put('proGiftUntil', until);
+    return { until, fresh: true };
+  }
 }
 
 declare global {

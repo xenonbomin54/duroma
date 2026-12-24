@@ -13,6 +13,7 @@ import { parseApproved, type PendingAction, run as runAction, toAction, toAppAct
 import * as apps from './composio';
 import { sign, verify } from './crypto';
 import * as google from './google';
+import { GIFT_MS, giftReply, saysMagicWords } from './gift';
 import { MAX_PHONE_STEPS, parseResult, PhoneBrowser, type PhoneCommand, type PhoneResult } from './phone';
 import { AgentBrowser, BrowserUnavailable, browserConfigured, browserTool, MAX_BROWSER_STEPS, type Ask, type AskAnswer } from './browser';
 import { askBox, parseAnswer } from './asks';
@@ -441,7 +442,16 @@ function corsHeaders(request: Request, env: Cloudflare.Env): Record<string, stri
 // by the app: users can't change app_metadata), with an optional `plan_until` date after which it is free again.
 type Plan = 'free' | 'plus' | 'pro';
 type Caller = { caller: string; unlimited: boolean; plan: Plan };
+// The free Pro week from the easter egg (gift.ts) counts as Pro until it ends.
 async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | null> {
+  const who = await identify(request, env);
+  if (!who || who.unlimited || who.plan === 'pro' || !(who.caller.startsWith('user:') || localTest(env))) return who;
+  const until = await askBox(env, who.caller)
+    .giftUntil()
+    .catch(() => null);
+  return until && until > Date.now() ? { ...who, plan: 'pro' } : who;
+}
+async function identify(request: Request, env: Cloudflare.Env): Promise<Caller | null> {
   // Typed as the literal in wrangler.jsonc; it is set per deployment.
   const base = (env.SUPABASE_URL as string).replace(/\/+$/, '');
   if (!base) return { caller: `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`, unlimited: false, plan: 'free' };
@@ -472,6 +482,12 @@ async function whoIs(request: Request, env: Cloudflare.Env): Promise<Caller | nu
     console.error('supabase auth check failed', e);
     return null;
   }
+}
+
+// The plan and today's counts, as the app shows them.
+async function usageOf(who: Caller, env: Cloudflare.Env) {
+  const [quota, sent, browsed] = await Promise.all([readQuota(who, env), readMessages(who, env), readBrowser(who, env)]);
+  return { plan: who.unlimited ? 'pro' : who.plan, searches: shown(quota), messages: shown(sent), browser: shown(browsed), connections: connectionLimit(who, env) };
 }
 
 // Connections the account may have (null: no limit). The Google account counts as one, each other app as one.
@@ -782,7 +798,7 @@ function visibleSoFar(raw: string) {
 type StreamEvent =
   | { type: 'text'; text: string }
   | { type: 'status'; tool: string; query?: string }
-  | { type: 'done'; reply: Reply & { usage: Record<'searches' | 'messages', { used: number; limit: number | null }> } }
+  | { type: 'done'; reply: Reply & { usage: Awaited<ReturnType<typeof usageOf>> } }
   | { type: 'error'; error: string }
   // A secure card for the app (login, code, card details) or a purchase to approve. The answer
   // goes to POST /ask, never into the conversation.
@@ -1549,12 +1565,7 @@ export default {
       if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, cors);
       const who = await whoIs(request, env);
       if (!who) return json({ error: 'unauthorized' }, 401, cors);
-      const [quota, sent, browsed] = await Promise.all([readQuota(who, env), readMessages(who, env), readBrowser(who, env)]);
-      return json(
-        { plan: who.unlimited ? 'pro' : who.plan, searches: shown(quota), messages: shown(sent), browser: shown(browsed), connections: connectionLimit(who, env) },
-        200,
-        cors,
-      );
+      return json(await usageOf(who, env), 200, cors);
     }
 
     // Service connections (Google for now). They need an account: tokens are stored per user.
@@ -1818,6 +1829,18 @@ export default {
     if (!(await checkLimits(caller, env))) {
       return json({ error: 'rate_limited' }, 429, { ...cors, 'Retry-After': RETRY_AFTER_SECONDS });
     }
+    // The easter egg: answered here, without the model or a message from the daily limit.
+    if (saysMagicWords(req.messages[req.messages.length - 1].text) && (caller.startsWith('user:') || localTest(env))) {
+      const box = askBox(env, caller);
+      const taken = await box.giftUntil();
+      const gift = who.unlimited || (who.plan === 'pro' && taken === null) ? 'already_pro' : await box.takeGift(GIFT_MS);
+      const now: Caller = gift !== 'already_pro' && gift.until > Date.now() ? { ...who, plan: 'pro' } : who;
+      const reply = { text: giftReply(req.lang, req.timeZone, gift), sources: [], connect: [], actions: [], usage: await usageOf(now, env) };
+      if (!streaming) return json(reply, 200, cors);
+      return new Response(`data: ${JSON.stringify({ type: 'done', reply } satisfies StreamEvent)}\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', ...cors },
+      });
+    }
     // The free plan's messages per day. Only answered messages count.
     const sent = await readMessages(who, env);
     if (sent.used >= sent.limit) return json({ error: 'daily_limit', messages: shown(sent) }, 429, cors);
@@ -1870,7 +1893,16 @@ export default {
       const user = caller.startsWith('user:') || localTest(env) ? { caller, authorization: request.headers.get('Authorization') } : undefined;
       const { searches, browsed, ...reply } = await runAgent(req, env, quota, g, a, slots, emit, browserQuota, user, n);
       ctx.waitUntil(Promise.all([addCount(quota, searches, env), addCount(sent, 1, env), addCount(browserQuota, browsed, env)]));
-      return { ...reply, usage: { searches: shown(quota, searches), messages: shown(sent, 1) } };
+      return {
+        ...reply,
+        usage: {
+          plan: who.unlimited ? 'pro' : who.plan,
+          searches: shown(quota, searches),
+          messages: shown(sent, 1),
+          browser: shown(browserQuota, browsed),
+          connections: connectionLimit(who, env),
+        },
+      };
     };
     const errorCode = (e: unknown) => {
       if (e instanceof UpstreamError) return e;
