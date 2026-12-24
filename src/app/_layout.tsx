@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { PhoneBrowser } from '@/components/PhoneBrowser';
 import { AuthProvider } from '@/lib/auth';
 import { AutomationProvider } from '@/lib/automation';
 import { ChatProvider } from '@/lib/chat';
@@ -47,6 +48,7 @@ export default function RootLayout() {
                 <AutomationProvider>
                   <StatusBar style="dark" />
                   <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                  <PhoneBrowser />
                 </AutomationProvider>
               </ChatProvider>
             </WorkspaceProvider>

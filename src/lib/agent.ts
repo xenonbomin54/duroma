@@ -1,6 +1,8 @@
 import { fetch as streamingFetch } from 'expo/fetch';
+import { Platform } from 'react-native';
 import { accessToken } from '@/lib/auth';
 import type { Lang } from '@/lib/i18n';
+import { phoneBrowser, type PhoneCommand } from '@/lib/phoneBrowser';
 
 // Client for the duroma agent Worker (worker/). The Worker holds the NVIDIA API key;
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
@@ -287,7 +289,31 @@ type StreamEvent =
   | { type: 'error'; error: string }
   | { type: 'ask'; id: string; ask: Omit<AgentAsk, 'id' | 'seconds'>; seconds: number }
   | { type: 'ask_done'; id: string }
+  | { type: 'device'; id: string; command: PhoneCommand }
   | { type: 'waiting' };
+
+// A step for the browser on this phone: carry it out and send the page back to the waiting run.
+async function runOnPhone(id: string, command: PhoneCommand) {
+  const result = await phoneBrowser.run(command).catch((e) => {
+    console.warn('phone browser step failed', e);
+    return { note: 'busy' };
+  });
+  const token = await accessToken();
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(`${AGENT_URL}/device`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ id, ...result }),
+      });
+      // 410: nobody is waiting (yet): a very quick answer can get there before the run waits.
+      if (res.status !== 410 && res.status < 500) return;
+    } catch {
+      // Offline for a moment: try again.
+    }
+    await new Promise((done) => setTimeout(done, 500));
+  }
+}
 
 // Reads the Worker's server-sent events until the final reply. `alive` is called whenever
 // anything arrives, so a run that waits for the user doesn't time out.
@@ -324,6 +350,8 @@ async function readStream(body: ReadableStream<Uint8Array>, onProgress: (p: Agen
       } else if (e.type === 'ask_done') {
         if (ask?.id === e.id) ask = undefined;
         onProgress({ text, ask });
+      } else if (e.type === 'device') {
+        void runOnPhone(e.id, e.command);
       } else if (e.type === 'done') {
         const reply = toReply(e.reply);
         if (reply) return reply;
@@ -358,7 +386,7 @@ export async function askAgent(
     const res = await streamingFetch(`${AGENT_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress }),
+      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress, phoneBrowser: Platform.OS !== 'web' }),
       signal: controller.signal,
     });
 
@@ -373,6 +401,7 @@ export async function askAgent(
     if (e instanceof AgentError) throw e;
     throw new AgentError(controller.signal.aborted ? 'timeout' : 'network');
   } finally {
+    phoneBrowser.finish();
     clearTimeout(timer);
   }
 }
