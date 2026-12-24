@@ -5,8 +5,10 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { BackButton, Caption, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { useAuth } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
 import { Purpose, useProfile } from '@/lib/profile';
+import { signUpDraft } from '@/lib/signup';
 import { colors, font, weight } from '@/theme/type';
 
 const values: Purpose[] = ['personal', 'education', 'work', 'creative'];
@@ -15,8 +17,16 @@ export default function PurposeStep() {
   const { t } = useT();
   const options = values.map((value) => ({ value, label: t.onboarding.purposes[value] }));
   const { profile, update } = useProfile();
+  const { session, demo } = useAuth();
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === profile.purpose) ?? options[0];
+
+  // The email is confirmed last, so the four steps aren't interrupted; the code was sent after the first.
+  const next = () => {
+    const email = signUpDraft()?.email;
+    if (session || demo || !email) router.replace('/home');
+    else router.push({ pathname: '/verify-email', params: { email } });
+  };
 
   return (
     <Stage>
@@ -25,7 +35,7 @@ export default function PurposeStep() {
       <StepTitle top={256}>{t.onboarding.purposeTitle}</StepTitle>
       <Caption>{t.onboarding.purposeCaption}</Caption>
 
-      <NextButton onPress={() => router.replace('/home')} />
+      <NextButton onPress={next} />
       <Progress step={4} />
 
       <View style={styles.dropdown}>

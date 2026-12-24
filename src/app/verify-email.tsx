@@ -4,8 +4,10 @@ import { StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
 import { BackButton, BlackButton, Logo, Notice, ScreenTitle, TextLink } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { checkAge } from '@/lib/age';
 import { AuthFailure, useAuth } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
+import { isNewAccount } from '@/lib/signup';
 import { colors, font } from '@/theme/type';
 
 // Supabase's built-in mailer allows only a few emails an hour, so don't let people hammer "resend".
@@ -25,7 +27,10 @@ export default function VerifyEmail() {
 
   // Once there is a session (the code worked, or the link in the email was opened in this browser), move on.
   useEffect(() => {
-    if (session) router.replace('/onboarding/birthday');
+    if (!session) return;
+    // A new account did the other steps before this one; one that left halfway does them now.
+    if (checkAge(session.user.user_metadata?.birthday) !== 'ok') router.replace('/onboarding/birthday');
+    else router.replace(isNewAccount(session.user.email) ? '/home' : '/onboarding/nickname');
   }, [session]);
 
   useEffect(() => {

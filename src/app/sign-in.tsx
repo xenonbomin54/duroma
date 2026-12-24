@@ -26,6 +26,7 @@ export default function SignIn() {
       await signIn(email, password);
       // An account that never finished onboarding (e.g. confirmed its email first) goes there next.
       const { data } = (await supabase?.auth.getUser()) ?? { data: { user: null } };
+      // Home itself sends accounts without a birthday to that step.
       router.replace(data.user && !data.user.user_metadata?.nickname ? '/onboarding/birthday' : '/home');
     } catch (e) {
       if (e instanceof AuthFailure && e.code === 'email_not_confirmed') {

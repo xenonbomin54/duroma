@@ -1,6 +1,7 @@
 import { forgetBrowser } from '@/lib/ownBrowser';
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import type { Birthday } from '@/lib/age';
 import { supabase } from '@/lib/supabase';
 
 export type AuthErrorCode =
@@ -26,7 +27,7 @@ type AuthContextValue = {
   // true when no Supabase project is configured: the app runs without real accounts.
   demo: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, marketing: boolean) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, marketing: boolean, birthday: Birthday) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   verifyEmail: (email: string, code: string) => Promise<void>;
@@ -45,6 +46,10 @@ export const MIN_PASSWORD = 8;
 
 export function checkEmail(email: string) {
   if (!EMAIL.test(email.trim())) throw new AuthFailure('invalid_email');
+}
+
+export function checkPassword(password: string) {
+  if (password.length < MIN_PASSWORD) throw new AuthFailure('weak_password');
 }
 
 function toFailure(error: AuthError): AuthFailure {
@@ -91,14 +96,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw toFailure(error);
     },
 
-    async signUp(email, password, marketing) {
+    async signUp(email, password, marketing, birthday) {
       checkEmail(email);
-      if (password.length < MIN_PASSWORD) throw new AuthFailure('weak_password');
+      checkPassword(password);
       if (!supabase) return { needsConfirmation: false };
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
-        options: { data: { marketing } },
+        options: { data: { marketing, birthday } },
       });
       if (error) throw toFailure(error);
       // With "Confirm email" on, Supabase returns no session. For an address that is already

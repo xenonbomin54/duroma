@@ -1,21 +1,26 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import type { Birthday } from '@/lib/age';
 import { useAuth } from '@/lib/auth';
+import { isNewAccount } from '@/lib/signup';
 
 export type Purpose = 'personal' | 'education' | 'work' | 'creative';
 
 type Profile = {
   email: string;
-  birthday: { month: string; day: string; year: string };
+  birthday: Birthday;
   nickname: string;
   photoUri: string | null;
   purpose: Purpose;
 };
 
+// Until the user picks one.
+export const DEFAULT_NICKNAME = 'duroma_User_0523';
+
 const initial: Profile = {
   email: '',
   birthday: { month: '', day: '', year: '' },
-  nickname: 'duroma_User_0523',
+  nickname: DEFAULT_NICKNAME,
   photoUri: null,
   purpose: 'personal',
 };
@@ -41,12 +46,14 @@ function fromMetadata(meta: Record<string, unknown>): Partial<Profile> {
   return out;
 }
 
+const LOCAL_PHOTO = 'duroma.photo.local';
+
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const { session, saveProfile } = useAuth();
   const [profile, setProfile] = useState(initial);
   const userId = session?.user.id;
   // The photo stays on this device (keyed by account), not in the account: too big for its metadata.
-  const photoKey = `duroma.photo.${userId ?? 'local'}`;
+  const photoKey = userId ? `duroma.photo.${userId}` : LOCAL_PHOTO;
   const update = (patch: Partial<Profile>) => {
     setProfile((p) => ({ ...p, ...patch }));
     if ('photoUri' in patch) {
@@ -56,12 +63,24 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    AsyncStorage.getItem(photoKey)
+    const load = async () => {
+      const own = await AsyncStorage.getItem(photoKey);
+      if (own || !isNewAccount(session?.user.email)) return own;
+      // The photo picked while signing up, before there was an account to key it by.
+      const picked = await AsyncStorage.getItem(LOCAL_PHOTO);
+      if (picked) {
+        await AsyncStorage.setItem(photoKey, picked);
+        await AsyncStorage.removeItem(LOCAL_PHOTO);
+      }
+      return picked;
+    };
+    load()
       .then((uri) => live && setProfile((p) => ({ ...p, photoUri: uri })))
       .catch(() => {});
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photoKey]);
   // What the account already holds, so loading it doesn't trigger a save.
   const saved = useRef('');

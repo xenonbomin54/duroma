@@ -1,27 +1,63 @@
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { StyleSheet, TextInputInstance } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
-import { BackButton, Logo, NextButton, Progress, StepTitle } from '@/components/parts';
+import { BackButton, Logo, NextButton, Notice, Progress, StepTitle } from '@/components/parts';
 import { Stage } from '@/components/Stage';
+import { checkAge } from '@/lib/age';
+import { AuthFailure, useAuth } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
-import { useProfile } from '@/lib/profile';
+import { DEFAULT_NICKNAME, useProfile } from '@/lib/profile';
+import { finishSignUp, returnToForm, signUpDraft } from '@/lib/signup';
 import { colors, font } from '@/theme/type';
 
 const onlyDigits = (s: string) => s.replace(/\D/g, '');
 
+// The account is made here, once the age is right. Also asks signed-in accounts that have no valid birthday yet.
 export default function Birthday() {
   const { t } = useT();
   const { profile, update } = useProfile();
+  const { session, signUp } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [month, setMonth] = useState(profile.birthday.month);
   const [day, setDay] = useState(profile.birthday.day);
   const [year, setYear] = useState(profile.birthday.year);
   const dayRef = useRef<TextInputInstance>(null);
   const yearRef = useRef<TextInputInstance>(null);
 
-  const next = () => {
-    update({ birthday: { month, day, year } });
-    router.push('/onboarding/nickname');
+  const signedIn = !!session;
+  // An older account that is only missing its birthday: one question, not the whole onboarding.
+  const { nickname } = session?.user.user_metadata ?? {};
+  const onlyThis = !!nickname && nickname !== DEFAULT_NICKNAME;
+
+  // Opened without a filled-in sign-up form (a reload, an old link): start there.
+  if (!signedIn && !signUpDraft()) return <Redirect href="/sign-up" />;
+
+  const next = async () => {
+    const birthday = { month, day, year };
+    const age = checkAge(birthday);
+    // Nothing is kept or sent unless the user is old enough.
+    if (age !== 'ok') return setNotice({ text: age === 'invalid' ? t.onboarding.birthdayInvalid : t.onboarding.tooYoung, error: true });
+    setNotice(null);
+    const draft = signUpDraft();
+    if (!signedIn && draft && !draft.created) {
+      setBusy(true);
+      try {
+        await signUp(draft.email, draft.password, draft.marketing, birthday);
+        finishSignUp();
+      } catch (e) {
+        const code = e instanceof AuthFailure ? e.code : 'failed';
+        if (code !== 'user_exists' && code !== 'invalid_email' && code !== 'weak_password') return setNotice({ text: t.auth.errors[code], error: true });
+        returnToForm(code);
+        return router.dismissTo('/sign-up');
+      } finally {
+        setBusy(false);
+      }
+    }
+    update({ birthday });
+    if (onlyThis) router.replace('/home');
+    else router.push('/onboarding/nickname');
   };
 
   return (
@@ -29,7 +65,7 @@ export default function Birthday() {
       <BackButton />
       <Logo />
       <StepTitle>{t.onboarding.birthdayTitle}</StepTitle>
-      <Text style={styles.why} accessibilityRole="link">
+      <Text style={styles.why} accessibilityRole="button" onPress={() => setNotice({ text: t.onboarding.birthdayReason, error: false })}>
         {t.onboarding.birthdayWhy}
       </Text>
 
@@ -73,8 +109,9 @@ export default function Birthday() {
         style={[styles.box, { left: 247, width: 80 }]}
       />
 
-      <NextButton onPress={next} />
-      <Progress step={1} />
+      {notice && <Notice text={notice.text} error={notice.error} top={545} />}
+      <NextButton onPress={next} disabled={busy} />
+      {!onlyThis && <Progress step={1} />}
     </Stage>
   );
 }

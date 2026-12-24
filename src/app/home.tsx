@@ -13,11 +13,13 @@ import { Connections } from '@/components/Connections';
 import { Dashboard } from '@/components/Dashboard';
 import { History } from '@/components/History';
 import { Profile } from '@/components/Profile';
+import { checkAge } from '@/lib/age';
 import { useAuth } from '@/lib/auth';
 import { useAutomation } from '@/lib/automation';
 import { useChat } from '@/lib/chat';
 import { ChatImage, MAX_ATTACH, pickImages } from '@/lib/images';
 import { useT } from '@/lib/i18n';
+import { useProfile } from '@/lib/profile';
 import { colors, font } from '@/theme/type';
 
 const tabs = [
@@ -102,6 +104,7 @@ export default function Home() {
   // Unread briefings and drafts: a dot on the dashboard tab.
   const { unread } = useAutomation();
   const { ready, session, demo } = useAuth();
+  const { profile } = useProfile();
 
   // Pictures picked for the next message, shown above the composer until it is sent.
   const [attached, setAttached] = useState<ChatImage[]>([]);
@@ -129,6 +132,10 @@ export default function Home() {
 
   // With accounts on, home needs a signed-in user (e.g. after signing out or a session expiring).
   if (!demo && ready && !session) return <Redirect href="/welcome" />;
+  // An account made before the age was checked, or one that skipped it. The account's copy may be a moment behind.
+  if (session && checkAge(session.user.user_metadata?.birthday) !== 'ok' && checkAge(profile.birthday) !== 'ok') {
+    return <Redirect href="/onboarding/birthday" />;
+  }
 
   // Content scrolls under the header and the composer; only the tab bar is solid.
   const headerTop = Math.max(39, insets.top);

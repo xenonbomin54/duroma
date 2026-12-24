@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { Field } from '@/components/Field';
@@ -9,7 +9,8 @@ import { Stage } from '@/components/Stage';
 import { useT } from '@/lib/i18n';
 import { useProfile } from '@/lib/profile';
 import { SITE_URL } from '@/lib/site';
-import { AuthFailure, useAuth } from '@/lib/auth';
+import { AuthFailure, checkEmail, checkPassword } from '@/lib/auth';
+import { startSignUp, takeFormError } from '@/lib/signup';
 import { colors, font } from '@/theme/type';
 
 function Checkbox({ checked, onToggle, children }: { checked: boolean; onToggle: () => void; children: React.ReactNode }) {
@@ -31,34 +32,36 @@ function Checkbox({ checked, onToggle, children }: { checked: boolean; onToggle:
 export default function SignUp() {
   const { t } = useT();
   const { update } = useProfile();
-  const { signUp } = useAuth();
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [terms, setTerms] = useState(true);
+  const [terms, setTerms] = useState(false);
   const [marketing, setMarketing] = useState(false);
 
-  const submit = async () => {
+  // Back from the birthday step because the account couldn't be made with these details.
+  useFocusEffect(
+    useCallback(() => {
+      const error = takeFormError();
+      if (error) setNotice({ text: t.auth.errors[error], error: true });
+    }, [t]),
+  );
+
+  // Only checks the form. The account is made after the birthday step, so nothing about a child
+  // under 14 is ever sent.
+  const submit = () => {
     setNotice(null);
+    try {
+      checkEmail(email);
+      checkPassword(password);
+    } catch (e) {
+      return setNotice({ text: t.auth.errors[e instanceof AuthFailure ? e.code : 'failed'], error: true });
+    }
     if (password !== confirm) return setNotice({ text: t.auth.errors.password_mismatch, error: true });
     if (!terms) return setNotice({ text: t.auth.errors.terms_required, error: true });
-    setBusy(true);
-    try {
-      const { needsConfirmation } = await signUp(email, password, marketing);
-      update({ email: email.trim() });
-      if (needsConfirmation) {
-        // "Confirm email" is on in Supabase: verify the address before onboarding.
-        router.push({ pathname: '/verify-email', params: { email: email.trim() } });
-        return;
-      }
-      router.push('/onboarding/birthday');
-    } catch (e) {
-      setNotice({ text: t.auth.errors[e instanceof AuthFailure ? e.code : 'failed'], error: true });
-    } finally {
-      setBusy(false);
-    }
+    startSignUp(email, password, marketing);
+    update({ email: email.trim() });
+    router.push('/onboarding/birthday');
   };
 
   return (
@@ -114,7 +117,7 @@ export default function SignUp() {
             {t.auth.marketing}
           </Checkbox>
         </View>
-        <BlackButton label={busy ? t.auth.working : t.auth.signUp} onPress={submit} disabled={busy} style={styles.submit} />
+        <BlackButton label={t.auth.signUp} onPress={submit} style={styles.submit} />
       </View>
       {notice && <Notice text={notice.text} error={notice.error} top={786} />}
     </Stage>
