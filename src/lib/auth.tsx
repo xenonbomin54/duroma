@@ -1,3 +1,4 @@
+import { forgetBrowser } from '@/lib/ownBrowser';
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -108,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async signOut() {
       if (!supabase) return;
+      await forgetBrowser();
       await supabase.auth.signOut();
     },
 

@@ -5,6 +5,7 @@ import { ui } from '@/components/kit';
 import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat';
 import { languageNames, useT } from '@/lib/i18n';
+import { ownBrowser, phoneBrowser } from '@/lib/ownBrowser';
 import { colors, font } from '@/theme/type';
 
 type Tab = 'home' | 'dashboard' | 'history' | 'connect' | 'profile';
@@ -21,6 +22,7 @@ export function Menu({ top, onClose, onTab }: { top: number; onClose: () => void
     { label: m.history, onPress: () => onTab('history') },
     { label: m.usage, onPress: () => onTab('profile') },
     { label: m.connections, onPress: () => onTab('connect') },
+    ...(ownBrowser ? [{ label: m.browser, onPress: () => phoneBrowser.open(lang) }] : []),
     { label: m.language, detail: languageNames[lang], onPress: () => router.push('/language') },
   ];
   if (!demo) {

@@ -1,6 +1,6 @@
-// The browser inside the user's own phone app (a WebView), used instead of the agent's cloud
-// browser when the app offers it: no browser minutes, the phone's own connection, and sign-ins
-// that stay on the phone. The Worker sends one command at a time over the answer's stream; the app
+// The browser inside the user's own app (a WebView on phones, a panel in the desktop app), used
+// instead of the agent's cloud browser when the app offers it: no browser minutes, the device's own
+// connection, and sign-ins that stay on the device. The Worker sends one command at a time over the answer's stream; the app
 // carries it out on screen (src/lib/phoneBrowser.ts) and posts the page back to /device.
 //
 // The user watches it happen. The app itself holds the limits that matter: no private addresses,
@@ -40,6 +40,7 @@ const NOTES = {
   no_option: 'There is no such option in that list. Use one of the options shown.',
   slow: 'The page is slow or did not finish loading; this is what it shows so far.',
   not_opened: 'That address did not open (it may be a file download, or not answer). The browser still shows the page before it; do not try the same address again.',
+  load_failed: 'The page could not be loaded: the address may be wrong, or the site or the connection is down.',
   no_answer: 'The page did not respond (it may be showing a pop-up to the user, or failed to load). Look again with read, or try another way.',
   approved: 'The user approved. Now click the button that completes it.',
   declined: 'The user did not approve. Do not complete it; ask what they want instead.',
@@ -88,7 +89,6 @@ export class PhoneBrowser {
     if (++this.steps > MAX_PHONE_STEPS) return { text: 'Browser step limit reached for this question. Answer with what you found.' };
     const action = String(args.action ?? '') as PhoneCommand['action'] | 'secure_fill';
     if (action === 'secure_fill') return { text: NOTES.secret };
-    if (action !== 'open' && !this.started) return { text: NOTES.no_page };
 
     const command: PhoneCommand = { action };
     const element = Number(args.element);

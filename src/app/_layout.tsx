@@ -1,7 +1,7 @@
 import { Asset } from 'expo-asset';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PhoneBrowser } from '@/components/PhoneBrowser';
@@ -47,8 +47,13 @@ export default function RootLayout() {
               <ChatProvider>
                 <AutomationProvider>
                   <StatusBar style="dark" />
-                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
-                  <PhoneBrowser />
+                  {/* The browser covers the app on phones and sits beside it in the desktop app. */}
+                  <View style={{ flex: 1, flexDirection: 'row', overflow: 'hidden' }}>
+                    <View style={{ flex: 1 }}>
+                      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                    </View>
+                    <PhoneBrowser />
+                  </View>
                 </AutomationProvider>
               </ChatProvider>
             </WorkspaceProvider>

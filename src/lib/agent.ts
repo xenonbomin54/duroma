@@ -1,8 +1,8 @@
 import { fetch as streamingFetch } from 'expo/fetch';
-import { Platform } from 'react-native';
 import { accessToken } from '@/lib/auth';
 import type { Lang } from '@/lib/i18n';
-import { phoneBrowser, type PhoneCommand } from '@/lib/phoneBrowser';
+import { ownBrowser, phoneBrowser } from '@/lib/ownBrowser';
+import type { PhoneCommand } from '@/lib/phoneBrowser';
 
 // Client for the duroma agent Worker (worker/). The Worker holds the NVIDIA API key;
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
@@ -386,7 +386,7 @@ export async function askAgent(
     const res = await streamingFetch(`${AGENT_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress, phoneBrowser: Platform.OS !== 'web' }),
+      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress, phoneBrowser: ownBrowser }),
       signal: controller.signal,
     });
 

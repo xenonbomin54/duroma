@@ -48,3 +48,7 @@ yarn-error.*
 .dev.vars*
 !.dev.vars.example
 !.env.example
+
+# desktop app
+desktop/build/
+desktop/release/

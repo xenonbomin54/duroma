@@ -1,0 +1,22 @@
+{
+  "name": "duroma-desktop",
+  "productName": "duroma",
+  "version": "1.0.0",
+  "private": true,
+  "description": "duroma for Mac and Windows: the web app with a browser of its own for the agent.",
+  "main": "build/main.js",
+  "scripts": {
+    "build": "esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=build --log-level=warning",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "pack:mac": "npm run build && electron-packager . duroma --platform=darwin --arch=arm64,x64 --out=release --overwrite --icon=icon.icns --app-bundle-id=com.xenonbomin54.duroma.desktop --ignore='^/(src|release|tsconfig.json|node_modules)' && for a in release/duroma-darwin-*/duroma.app; do codesign --force --deep --sign - \"$a\"; done",
+    "pack:win": "npm run build && electron-packager . duroma --platform=win32 --arch=x64 --out=release --overwrite --ignore='^/(src|release|tsconfig.json|node_modules|icon.icns)'"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^22.20.8",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

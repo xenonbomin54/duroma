@@ -1,7 +1,10 @@
-// Drives the browser inside the phone app (components/PhoneBrowser.native.tsx) for the agent. The
-// Worker sends one step at a time (worker/src/phone.ts); it is carried out in the WebView with
-// injected JavaScript and the page is sent back as text. No React in here: the component gives it
-// a view to work with and shows its state.
+// Drives the browser inside the app for the agent: a WebView on phones (PhoneBrowser.native.tsx), a
+// <webview> in the desktop app (PhoneBrowser.tsx). The Worker sends one step at a time
+// (worker/src/phone.ts); it is carried out with JavaScript in the page and the page is sent back
+// as text. No React in here: the component gives it a view to work with and shows its state.
+//
+// The page stays open after an answer, so the next question can go on from it, and the user can
+// open and use the browser themselves.
 import { BROWSES, checkUrl, COMMITS, FIELD_KIND, LABEL, onElement, SNAPSHOT, type Snapshot } from '../../worker/src/page';
 
 export type PhoneCommand = {
@@ -25,13 +28,24 @@ export type PhoneBrowserState = {
   action: PhoneCommand['action'] | null;
   // Something only the user can do or decide.
   prompt: { kind: 'confirm' | 'handoff'; summary: string } | null;
+  // The agent is using it for an answer now.
+  working: boolean;
+  // On screen, or put aside behind a small button.
+  visible: boolean;
 };
-type View = { inject: (js: string) => void };
+// `evaluate`: a view that can hand back a value itself; without it the page posts it (message()).
+export type BrowserView = { inject: (js: string) => void; evaluate?: (js: string) => Promise<unknown> };
 
 const LOAD_MS = 15_000;
 const EVAL_MS = 6_000;
+// The longest wait for a loaded page to stop changing.
+const QUIET_MS = 3_500;
 const MAX_PAGE_TEXT = 60_000;
-const IDLE: PhoneBrowserState = { startUrl: null, url: '', action: null, prompt: null };
+const IDLE: PhoneBrowserState = { startUrl: null, url: '', action: null, prompt: null, working: false, visible: false };
+
+// How far the page is: ready to read, a new document since the last look, and how much is on it.
+const PROBE = `(() => ({ url: location.href, ready: document.readyState !== 'loading' && !!document.body, fresh: !window.__dm, size: document.getElementsByTagName('*').length + ':' + (document.body ? document.body.innerText.length : 0) }))()`;
+type Probe = { url: string; ready: boolean; fresh: boolean; size: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -89,8 +103,12 @@ const pick = (option: string) => `const w = ${JSON.stringify(option)}; const opt
 export class PhoneBrowserDriver {
   state = IDLE;
   private listeners = new Set<() => void>();
-  private view: View | null = null;
+  private view: BrowserView | null = null;
   private loading = false;
+  // The last page could not be loaded (offline, no such site).
+  private failed = false;
+  // No step was taken for the current answer yet.
+  private firstStep = true;
   private nextId = 1;
   private evals = new Map<string, (value: unknown) => void>();
   private answerPrompt: ((ok: boolean) => void) | null = null;
@@ -112,16 +130,24 @@ export class PhoneBrowserDriver {
 
   // ---- From the component ----
 
-  attach(view: View | null) {
+  // Phones put the browser away when the answer is ready; beside the chat (desktop) it can stay.
+  constructor(private stays = false) {}
+
+  attach(view: BrowserView | null) {
     this.view = view;
   }
   loadStarted(url: string) {
     this.loading = true;
+    this.failed = false;
     this.moved(url);
   }
   loadEnded(url: string) {
     this.loading = false;
     this.moved(url);
+  }
+  loadFailed() {
+    this.loading = false;
+    this.failed = true;
   }
   moved(url: string) {
     if (/^https?:/i.test(url) && url !== this.state.url && this.state.startUrl) this.set({ url });
@@ -144,35 +170,88 @@ export class PhoneBrowserDriver {
   answer(ok: boolean) {
     this.answerPrompt?.(ok);
   }
-  // The user closed the browser.
+  // The user closed the browser: the page is gone, and a running answer stops using it.
   close() {
-    this.closed = true;
-    this.hide();
+    this.closed = this.state.working;
+    this.reset();
     this.onClosed?.();
+  }
+  // Put aside (the agent keeps working) or brought back.
+  show(visible: boolean) {
+    if (this.state.startUrl) this.set({ visible });
+  }
+  // The user goes somewhere themselves: an address, or words to search for.
+  go(input: string, lang: 'en' | 'ko') {
+    const text = input.trim();
+    if (!text || this.state.working) return;
+    const address = /^https?:\/\//i.test(text) || (/^[^\s]+\.[^\s]{2,}$/.test(text) && !text.includes('@'));
+    const url = address ? checkUrl(text) : null;
+    this.load(
+      url && typeof url !== 'string'
+        ? url
+        : new URL((lang === 'ko' ? 'https://search.naver.com/search.naver?query=' : 'https://www.google.com/search?q=') + encodeURIComponent(text)),
+    );
+    this.set({ visible: true });
+  }
+  // From the menu: the page left open, or a start page.
+  open(lang: 'en' | 'ko') {
+    if (this.state.startUrl) return this.set({ visible: true });
+    this.load(new URL(lang === 'ko' ? 'https://www.naver.com/' : 'https://www.google.com/'));
+    this.set({ visible: true });
+  }
+  back() {
+    this.view?.inject('history.back(); true;');
+  }
+  reload() {
+    this.failed = false;
+    this.view?.inject('location.reload(); true;');
   }
 
   // ---- From the agent ----
 
-  // The answer is finished: put the browser away. Sign-ins stay in the WebView's own cookie store.
+  // The answer is finished. The page stays open for the next question.
   finish() {
     this.closed = false;
-    if (this.state !== IDLE) this.hide();
+    this.firstStep = true;
+    this.answerPrompt?.(false);
+    this.approvedOn = null;
+    if (this.state.working) this.set({ working: false, action: null, prompt: null, visible: this.stays && this.state.visible });
+  }
+  // Signed out of duroma: nothing of this user stays on screen.
+  forget() {
+    this.reset();
+    this.closed = false;
   }
 
   async run(command: PhoneCommand): Promise<PhoneResult> {
     if (this.closed) return { note: 'closed' };
     if (this.listeners.size === 0) return { note: 'busy' };
     const stopped = new Promise<PhoneResult>((resolve) => (this.onClosed = () => resolve({ note: 'closed' })));
-    this.set({ action: command.action });
+    // Comes up once per answer; if the user puts it aside, it stays there until it needs them.
+    if (command.action !== 'open' && !this.state.startUrl) return { note: 'no_page' };
+    const appear = this.firstStep || command.action === 'confirm' || command.action === 'handoff';
+    this.firstStep = false;
+    this.set({ action: command.action, working: true, ...(appear ? { visible: true } : {}) });
     try {
       return await Promise.race([this.perform(command), stopped]);
     } finally {
       this.onClosed = null;
-      if (this.state !== IDLE) this.set({ action: null });
+      if (this.state.startUrl) this.set({ action: null });
     }
   }
 
-  private hide() {
+  private load(url: URL) {
+    const to = url.toString();
+    this.loading = true;
+    this.failed = false;
+    if (this.view && this.state.startUrl) {
+      // Only a new #anchor: nothing loads.
+      if (to.split('#')[0] === this.state.url.split('#')[0] && url.hash) this.loading = false;
+      this.view.inject(`location.assign(${JSON.stringify(to)}); true;`);
+    } else this.set({ startUrl: to, url: to });
+  }
+
+  private reset() {
     this.answerPrompt?.(false);
     this.view = null;
     this.loading = false;
@@ -187,17 +266,11 @@ export class PhoneBrowserDriver {
       const url = checkUrl(c.url ?? '');
       if (typeof url === 'string') return { note: 'bad_url' };
       const before = this.state.startUrl ? this.state.url : null;
-      this.loading = true;
-      if (this.view && this.state.startUrl) {
-        this.view.inject(`location.assign(${JSON.stringify(url.toString())}); true;`);
-        // Only a new #anchor: nothing loads.
-        if (url.toString().split('#')[0] === this.state.url.split('#')[0] && url.hash) this.loading = false;
-      } else this.set({ startUrl: url.toString(), url: url.toString() });
+      this.load(url);
       const seen = await this.look();
       // Still loading and still the old page: a download, or a site that doesn't answer.
       return seen.note === 'slow' && seen.page?.url === before ? { ...seen, note: 'not_opened' } : seen;
     }
-    if (!this.state.startUrl) return { note: 'no_page' };
     const el = c.element ?? 0;
 
     if (c.action === 'confirm' || c.action === 'handoff') {
@@ -246,19 +319,38 @@ export class PhoneBrowserDriver {
     return { note: 'busy' };
   }
 
+  // Waits until the page is there and has stopped changing. False: still loading after LOAD_MS.
+  // A new document counts as soon as it can be read; slow pictures and ads are not waited for.
+  private async settle(): Promise<boolean> {
+    const until = Date.now() + LOAD_MS;
+    await sleep(600);
+    let last = '';
+    let since = 0;
+    while (Date.now() < until && !this.closed && !this.failed) {
+      const p = (await this.evaluate(PROBE, 1_500)) as Probe | null;
+      if (this.view && p?.ready && /^https?:/i.test(p.url) && (!this.loading || p.fresh)) {
+        since ||= Date.now();
+        if (p.size === last || Date.now() - since > QUIET_MS) return true;
+        last = p.size;
+      } else {
+        since = 0;
+        last = '';
+      }
+      await sleep(250);
+    }
+    return false;
+  }
+
   // Waits for the page to settle and reads it.
   private async look(note?: string): Promise<PhoneResult> {
-    const until = Date.now() + LOAD_MS;
-    await sleep(900);
-    while (this.loading && Date.now() < until) await sleep(100);
-    const slow = this.loading;
-    await sleep(500);
+    const ready = await this.settle();
+    if (this.failed) return { note: 'load_failed' };
     for (let i = 0; i < 3; i++) {
       // Unanswered when the page is just being replaced, or a pop-up is waiting for the user.
-      const page = (await this.evaluate(SNAPSHOT)) as Snapshot | null;
+      const page = (await this.evaluate(`((window.__dm = 1), ${SNAPSHOT})`)) as Snapshot | null;
       if (page && typeof page === 'object' && /^https?:/i.test(page.url)) {
         this.moved(page.url);
-        return { note: note ?? (slow ? 'slow' : undefined), page: { ...page, text: page.text.slice(0, MAX_PAGE_TEXT) } };
+        return { note: note ?? (ready ? undefined : 'slow'), page: { ...page, text: page.text.slice(0, MAX_PAGE_TEXT) } };
       }
       if (this.closed) break;
       await sleep(700);
@@ -267,9 +359,13 @@ export class PhoneBrowserDriver {
   }
 
   // The value of an expression in the page; null when it fails or doesn't answer in time.
-  private evaluate(js: string): Promise<unknown> {
+  private evaluate(js: string, ms = EVAL_MS): Promise<unknown> {
     const view = this.view;
     if (!view) return Promise.resolve(null);
+    if (view.evaluate) {
+      const value = view.evaluate(`(() => { try { return ${js}; } catch (e) { return null; } })()`).catch(() => null);
+      return Promise.race([value.then((v) => v ?? null), sleep(ms).then(() => null)]);
+    }
     const id = `${this.nextId++}-${Math.random().toString(36).slice(2)}`;
     return new Promise((resolve) => {
       const finish = (v: unknown) => {
@@ -277,7 +373,7 @@ export class PhoneBrowserDriver {
         this.evals.delete(id);
         resolve(v ?? null);
       };
-      const timer = setTimeout(() => finish(null), EVAL_MS);
+      const timer = setTimeout(() => finish(null), ms);
       this.evals.set(id, finish);
       view.inject(
         `(() => { let v = null; try { v = ${js}; } catch (e) {} window.ReactNativeWebView.postMessage(JSON.stringify({ dm: ${JSON.stringify(id)}, v })); })(); true;`,
@@ -285,5 +381,3 @@ export class PhoneBrowserDriver {
     });
   }
 }
-
-export const phoneBrowser = new PhoneBrowserDriver();

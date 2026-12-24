@@ -13,6 +13,7 @@ import {
   Usage,
 } from '@/lib/agent';
 import { AppResult, connectApp as openAppConnect } from '@/lib/apps';
+import { ownBrowser } from '@/lib/ownBrowser';
 import { useAuth } from '@/lib/auth';
 import { connectGoogle, GoogleResult } from '@/lib/google';
 import type { Strings } from '@/lib/i18n';
@@ -128,6 +129,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Only on a change of user, not on every token refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, demo]);
+
+  // The desktop app sends connect pages to the system browser: look again when its window is back.
+  useEffect(() => {
+    if (ownBrowser !== 'desktop' || !userId) return;
+    const again = () => void refreshConnections();
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [userId, refreshConnections]);
 
   // Save toggles to the account, debounced.
   useEffect(() => {

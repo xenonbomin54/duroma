@@ -5,6 +5,7 @@ import { Text } from '@/components/Text';
 import { useAuth } from '@/lib/auth';
 import { timeAgo, useChat } from '@/lib/chat';
 import { languageNames, useT } from '@/lib/i18n';
+import { ownBrowser, phoneBrowser } from '@/lib/ownBrowser';
 import { colors, font } from '@/theme/type';
 
 export type SidebarTab = { key: 'home' | 'dashboard' | 'history' | 'connect' | 'profile'; active: number; inactive: number };
@@ -97,6 +98,11 @@ export function Sidebar({
       </ScrollView>
 
       <View style={styles.foot}>
+        {ownBrowser ? (
+          <Pressable accessibilityRole="button" onPress={() => phoneBrowser.open(lang)} style={styles.footItem}>
+            <Text style={styles.footText}>{t.menu.browser}</Text>
+          </Pressable>
+        ) : null}
         <Pressable accessibilityRole="button" onPress={() => router.push('/language')} style={styles.footItem}>
           <Text style={styles.footText}>{t.menu.language}</Text>
           <Text style={styles.time}>{languageNames[lang]}</Text>
