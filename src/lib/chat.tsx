@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { AGENT_URL, AgentError, AgentProgress, AgentSource, askAgent, ConnectRequest, PendingAction, runApproved } from '@/lib/agent';
 import { useAuth } from '@/lib/auth';
 import { Strings, useT } from '@/lib/i18n';
+import { appName, openAfterAnswer } from '@/lib/launch';
 import { supabase } from '@/lib/supabase';
 import { ChatImage, signImages, uploadImages } from '@/lib/images';
 import { useWorkspace } from '@/lib/workspace';
@@ -369,6 +370,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     )
       .then((answer) => {
         if (answer.usage) setUsage(answer.usage);
+        openAfterAnswer(answer.actions.filter((a) => a.kind === 'open_app'));
         append(target, {
           id: nextId(),
           from: 'agent',
@@ -411,7 +413,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const outcomes = useRef(new Map<string, string>());
 
   const label = (a: PendingAction) =>
-    a.kind === 'app_action'
+    a.kind === 'open_app'
+      ? appName(a, lang)
+      : a.kind === 'app_action'
       ? `${a.toolkitName} · ${a.title}`
       : a.kind === 'send_email'
         ? t.chat.action.emailTitle
@@ -449,7 +453,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     // Wait until every card in the message is decided, then report them all at once. If the user
     // only cancelled, the agent stays quiet.
-    const after = (message.actions ?? []).map((a) => (a.id === actionId ? { ...a, status } : a));
+    const after = (message.actions ?? []).filter((a) => a.kind !== 'open_app').map((a) => (a.id === actionId ? { ...a, status } : a));
     if (after.some((a) => !a.status || a.status === 'pending')) return;
     if (!after.some((a) => a.status === 'done' || a.status === 'failed')) return;
     const mark = (a: PendingAction) => (a.status === 'done' ? '✓' : a.status === 'failed' ? '✕' : '–');

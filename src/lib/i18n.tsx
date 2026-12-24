@@ -153,6 +153,8 @@ const en = {
         ? query
           ? `Searching “${query}”…`
           : 'Searching the web…'
+        : tool === 'open_app'
+        ? 'Preparing the app…'
         : tool === 'gmail_send' || tool === 'calendar_create' || tool === 'drive_create_doc'
           ? 'Preparing a card…'
           : tool.startsWith('gmail_')
@@ -186,6 +188,12 @@ const en = {
     connectDone: 'Connected',
     connectedNote: (service: string) => `${service} connected`,
     connectFailed: (service: string) => `Couldn’t open the ${service} connect page. Try again in a moment.`,
+    launch: {
+      open: 'Open',
+      openLabel: (app: string) => `Open ${app}`,
+      directions: (app: string) => `Directions in ${app}`,
+      failed: 'Couldn’t open this here.',
+    },
     phoneBrowser: {
       status: {
         idle: 'Thinking about the next step…',
@@ -637,6 +645,8 @@ const ko: Strings = {
         ? query
           ? `“${query}” 검색 중…`
           : '웹 검색 중…'
+        : tool === 'open_app'
+        ? '앱 여는 중…'
         : tool === 'gmail_send' || tool === 'calendar_create' || tool === 'drive_create_doc'
           ? '확인 카드 만드는 중…'
           : tool.startsWith('gmail_')
@@ -670,6 +680,12 @@ const ko: Strings = {
     connectDone: '연결됨',
     connectedNote: (service: string) => `${service} 연결됨`,
     connectFailed: (service: string) => `${service} 연결 페이지를 열지 못했어요. 잠시 후 다시 눌러 주세요.`,
+    launch: {
+      open: '열기',
+      openLabel: (app: string) => `${app} 열기`,
+      directions: (app: string) => `${app} 길찾기`,
+      failed: '이 기기에서 열지 못했어요.',
+    },
     phoneBrowser: {
       status: {
         idle: '다음 단계를 생각하는 중…',

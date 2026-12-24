@@ -19,7 +19,7 @@ function when(start: string, end: string, lang: string) {
 }
 
 // An email or event the agent prepared. Nothing happens until the user taps the button.
-export function ActionCard({ action, onDecide }: { action: PendingAction; onDecide: (approve: boolean) => Promise<void> }) {
+export function ActionCard({ action, onDecide }: { action: Exclude<PendingAction, { kind: 'open_app' }>; onDecide: (approve: boolean) => Promise<void> }) {
   const { t, lang } = useT();
   const [busy, setBusy] = useState(false);
   const status = action.status ?? 'pending';

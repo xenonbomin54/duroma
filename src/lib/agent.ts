@@ -3,6 +3,8 @@ import { accessToken } from '@/lib/auth';
 import type { Lang } from '@/lib/i18n';
 import { ownBrowser, phoneBrowser } from '@/lib/ownBrowser';
 import type { PhoneCommand } from '@/lib/phoneBrowser';
+import { launcher } from '@/lib/launch';
+import type { Launch } from '../../worker/src/launch';
 
 // Client for the duroma agent Worker (worker/). The Worker holds the NVIDIA API key;
 // the app only knows its URL. Without EXPO_PUBLIC_AGENT_URL the app falls back to canned replies.
@@ -71,8 +73,9 @@ export type AppAction = {
   title: string;
   arguments: Record<string, unknown>;
 };
+// An app to open (Launch) needs no approval: it comes as done.
 // `link`: where the result can be opened (a new Doc), once done.
-export type PendingAction = (SendEmail | CreateEvent | CreateDoc | AppAction) & {
+export type PendingAction = (SendEmail | CreateEvent | CreateDoc | AppAction | Launch) & {
   status?: 'pending' | 'done' | 'cancelled' | 'failed';
   link?: string;
 };
@@ -268,7 +271,7 @@ function toReply(data: Partial<Omit<AgentReply, 'usage'>> & { usage?: unknown })
     text: data.text,
     sources: Array.isArray(data.sources) ? data.sources.filter((s) => /^https?:\/\//.test(s?.url ?? '')) : [],
     connect: Array.isArray(data.connect) ? data.connect : [],
-    actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ ...a, status: 'pending' as const })) : [],
+    actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ ...a, status: a.kind === 'open_app' ? ('done' as const) : ('pending' as const) })) : [],
     usage: parseUsage(data.usage),
   };
 }
@@ -386,7 +389,7 @@ export async function askAgent(
     const res = await streamingFetch(`${AGENT_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress, phoneBrowser: ownBrowser }),
+      body: JSON.stringify({ messages: trim(history), lang, services, agents, timeZone, stream: !!onProgress, phoneBrowser: ownBrowser, launcher }),
       signal: controller.signal,
     });
 

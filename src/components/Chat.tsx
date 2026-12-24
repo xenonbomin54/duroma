@@ -5,6 +5,7 @@ import { Text } from '@/components/Text';
 import { ActionCard } from '@/components/ActionCard';
 import { useChromeInsets } from '@/components/Chrome';
 import { Pill, ui } from '@/components/kit';
+import { LaunchCard } from '@/components/LaunchCard';
 import { Markdown } from '@/components/Markdown';
 import { NaverConnect } from '@/components/NaverConnect';
 import { SecureAsk } from '@/components/SecureAsk';
@@ -181,9 +182,13 @@ export function Chat() {
                 );
               })}
 
-              {m.actions?.map((a) => (
-                <ActionCard key={a.id} action={a} onDecide={(approve) => decide(m.id, a.id, approve)} />
-              ))}
+              {m.actions?.map((a) =>
+                a.kind === 'open_app' ? (
+                  <LaunchCard key={a.id} launch={a} />
+                ) : (
+                  <ActionCard key={a.id} action={a} onDecide={(approve) => decide(m.id, a.id, approve)} />
+                ),
+              )}
 
               {m.sources && m.sources.length > 0 && (
                 <View style={styles.sources}>
